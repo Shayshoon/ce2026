@@ -345,15 +345,16 @@ void poly_add_ref(poly *r, const poly *a, const poly *b)
 }
 
 /*************************************************
-* Name:        poly_sub
+* Name:        poly_sub_ref
 *
 * Description: Subtract two polynomials; no modular reduction is performed
+*              C reference; the version actually used is poly_sub() in poly_asm.S
 *
 * Arguments: - poly *r:       pointer to output polynomial
 *            - const poly *a: pointer to first input polynomial
 *            - const poly *b: pointer to second input polynomial
 **************************************************/
-void poly_sub(poly *r, const poly *a, const poly *b)
+void poly_sub_ref(poly *r, const poly *a, const poly *b)
 {
   unsigned int i;
   for(i=0;i<KYBER_N;i++)

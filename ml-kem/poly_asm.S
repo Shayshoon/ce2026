@@ -58,10 +58,6 @@ KYBER_NAMESPACE(poly_add):
     pop     {r4-r11, pc}
     .size   KYBER_NAMESPACE(poly_add), . - KYBER_NAMESPACE(poly_add)
 
-@ poly_sub is disabled until it is written; the C version in poly.c is used.
-@ To enable it: delete the #if 0 / #endif below and rename the C poly_sub to
-@ poly_sub_ref (same as poly_add_ref).
-#if 0
 @ ---------------------------------------------------------------------------
 @ void poly_sub(poly *r, const poly *a, const poly *b)
 @
@@ -74,7 +70,19 @@ KYBER_NAMESPACE(poly_sub):
     push    {r4-r11, lr}
 
     @ TODO: loop over the 128 words
-
+    mov     r3, #8                  @ 8 iterations x 4 copies x 8 coefficients = 256
+1:
+    .rept 4
+    ldm r1!, {r4 - r7}
+    ldm r2!, {r8 - r11}
+    ssub16 r4, r4, r8                @ sub 4 words from a
+    ssub16 r5, r5, r9
+    ssub16 r6, r6, r10
+    ssub16 r7, r7, r11
+    stm r0!, {r4 - r7}               @ store 4 words to
+    .endr
+    subs    r3, r3, #1
+    bne     1b
+    
     pop     {r4-r11, pc}
     .size   KYBER_NAMESPACE(poly_sub), . - KYBER_NAMESPACE(poly_sub)
-#endif

@@ -51,5 +51,7 @@ void poly_add(poly *r, const poly *a, const poly *b);
 void poly_add_ref(poly *r, const poly *a, const poly *b);
 #define poly_sub KYBER_NAMESPACE(poly_sub)
 void poly_sub(poly *r, const poly *a, const poly *b);
+#define poly_sub_ref KYBER_NAMESPACE(poly_sub_ref)
+void poly_sub_ref(poly *r, const poly *a, const poly *b);
 
 #endif
