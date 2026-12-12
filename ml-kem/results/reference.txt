@@ -1,0 +1,33 @@
+=== Test 1: Keypair Generation ===
+✓ Keypair generation test vector PASSED
+
+=== Test 2: Encapsulation ===
+✓ Encapsulation test vector PASSED
+
+=== Test 3: Decapsulation ===
+✓ Decapsulation test vector PASSED
+
+=== Test 4: Functional KEM Test ===
+✓ Functional KEM test PASSED
+
+=== Benchmarks ===
+cycles for poly_ntt:
+35830
+cycles for keypair generation:
+1325376
+cycles for encapsulation:
+1481526
+cycles for decapsulation:
+1741093
+Benchmarks completed!
+
+=== Stack Usage Measurements ===
+Measuring keypair generation stack usage...
+stack usage for keypair generation: 10464 bytes
+Measuring encapsulation stack usage...
+stack usage for encapsulation: 13600 bytes
+Measuring decapsulation stack usage...
+stack usage for decapsulation: 14664 bytes
+Stack measurements completed!
+
+*** ALL GOOD ***

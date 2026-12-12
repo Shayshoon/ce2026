@@ -70,14 +70,16 @@ static int16_t fqmul(int16_t a, int16_t b) {
 }
 
 /*************************************************
-* Name:        ntt
+* Name:        ntt_ref
 *
 * Description: Inplace number-theoretic transform (NTT) in Rq.
 *              input is in standard order, output is in bitreversed order
 *
 * Arguments:   - int16_t r[256]: pointer to input/output vector of elements of Zq
+*
+* C reference implementation; the NTT actually used is ntt() in ntt.S.
 **************************************************/
-void ntt(int16_t r[256]) {
+void ntt_ref(int16_t r[256]) {
   unsigned int len, start, j, k;
   int16_t t, zeta;
 
