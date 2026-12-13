@@ -1,0 +1,15 @@
+=== Test 1: SHAKE256 Test Vector ===
+✓ SHAKE256 test vector PASSED
+=== Benchmarks ===
+cycles for SHAKE256:
+359632
+cycles for KeccakF1600:
+23545
+Benchmarks completed!
+=== Stack Usage Measurements ===
+Measuring SHAKE256 stack usage...
+stack usage for SHAKE256: 916 bytes
+Measuring KeccakF1600 stack usage...
+stack usage for KeccakF1600: 300 bytes
+Stack measurements completed!
+*** ALL GOOD ***
