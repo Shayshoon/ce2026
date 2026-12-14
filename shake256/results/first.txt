@@ -1,3 +1,5 @@
+b80b98d
+
 === Test 1: SHAKE256 Test Vector ===
 ✓ SHAKE256 test vector PASSED
 === Benchmarks ===

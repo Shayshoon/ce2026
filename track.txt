@@ -1,0 +1,25 @@
+* 43bdf61 (origin/improve-b, improve-b) implement ntt by hand and use best keccak (2026-12-13) <Shayshoon> ME
+| * a81c805 (origin/main) add results and docs (2026-12-13) <Shayshoon>
+| * 488944c (HEAD -> main, tag: finish-part-b) poly_sub (2026-12-12) <Shayshoon>
+| * f79978b poly_add (2026-12-12) <Shayshoon> mostly claude
+| * 288ec46 ml-kem (2026-12-12) <Shayshoon> claude
+|/
+* bb85a04 (tag: finish-part-a) finish (2026-11-14) <shay's wsl> // claude
+* 5fbbaef optimize (2026-11-14) <shay's wsl> // claude
+* b80b98d feat(partA): first tested and working version of shake256 (2026-11-13) <shay's wsl> ME
+* 305474e feat(partA): first draft of keccak implementation, untested (2026-11-13) <shay's wsl> ME
+* 02b9fc1 feat(partA): implement theta step (2026-11-12) <shay's wsl> ME
+* 0845b41 feat(partA): integrate asm file with script (2026-11-11) <shay's wsl> ME
+* 92ff640 (origin/new, new) 2026 update (2026-09-04) <Matthias J. Kannwischer>
+
+shake256:
+92ff640 reference
+b80b98d manually-implemented (worse than ref)
+bb85a04 claude-optimized
+
+ml-kem:
+92ff640 reference
+43bdf61 manually-implemented (optimized significantly) (only ntt and keccak)
+288ec46 claude-optimized (only ntt and keccak)
+f79978b claude-optimized (poly_add)
+488944c claude-optimized (poly_add and poly_sub) 

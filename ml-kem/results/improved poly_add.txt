@@ -1,3 +1,5 @@
+f79978b
+
 === Test 1: Keypair Generation ===
 ✓ Keypair generation test vector PASSED
 

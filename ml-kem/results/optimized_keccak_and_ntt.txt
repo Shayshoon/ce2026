@@ -1,3 +1,5 @@
+288ec46
+
 === Test 1: Keypair Generation ===
 ✓ Keypair generation test vector PASSED
 
