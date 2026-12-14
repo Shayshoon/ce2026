@@ -328,7 +328,7 @@ void poly_reduce(poly *r)
 }
 
 /*************************************************
-* Name:        poly_add
+* Name:        poly_add_ref (C reference, the build uses poly_add from poly.S)
 *
 * Description: Add two polynomials; no modular reduction is performed
 *
@@ -336,7 +336,7 @@ void poly_reduce(poly *r)
 *            - const poly *a: pointer to first input polynomial
 *            - const poly *b: pointer to second input polynomial
 **************************************************/
-void poly_add(poly *r, const poly *a, const poly *b)
+void poly_add_ref(poly *r, const poly *a, const poly *b)
 {
   unsigned int i;
   for(i=0;i<KYBER_N;i++)
@@ -344,7 +344,7 @@ void poly_add(poly *r, const poly *a, const poly *b)
 }
 
 /*************************************************
-* Name:        poly_sub
+* Name:        poly_sub_ref (C reference, the build uses poly_sub from poly.S)
 *
 * Description: Subtract two polynomials; no modular reduction is performed
 *
@@ -352,7 +352,7 @@ void poly_add(poly *r, const poly *a, const poly *b)
 *            - const poly *a: pointer to first input polynomial
 *            - const poly *b: pointer to second input polynomial
 **************************************************/
-void poly_sub(poly *r, const poly *a, const poly *b)
+void poly_sub_ref(poly *r, const poly *a, const poly *b)
 {
   unsigned int i;
   for(i=0;i<KYBER_N;i++)

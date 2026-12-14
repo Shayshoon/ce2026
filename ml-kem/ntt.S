@@ -17,12 +17,12 @@
 
 .syntax unified
 .thumb
-.text
 
 // q = 3329, qinv = -q^-1 mod 2^16 = 3327
 
 // TODO: macros (montgomery_mul, butterfly, ...) go here
 
+.section .rodata // read-only data: stored in flash next to the code, but not in .text
 .align 2
 // copy of zetas[128] from ntt.c (twiddle factors, montgomery form)
 // access with:
@@ -49,6 +49,7 @@ zetas:
 // KYBER_NAMESPACE(ntt) expands to pqcrystals_kyber768_ref_ntt, the name the C code calls.
 // rename the C ntt() in ntt.c (e.g. to ntt_ref) before adding this file to the Makefile,
 // otherwise the linker sees two definitions.
+.text // back to the code section
 .global KYBER_NAMESPACE(ntt)
 .align 2
 .thumb_func
@@ -57,7 +58,8 @@ zetas:
 KYBER_NAMESPACE(ntt):
 
     push {r4-r11, lr} // preserve callee saved registers
-    adr r1, zetas
+    movw r1, #:lower16:zetas // r1 = address of zetas (the table is in .rodata, so adr cannot reach it;
+    movt r1, #:upper16:zetas //   the linker fills in the two 16 bit halves of the address)
     add r1, r1, #2 // skip zetas[0], the forward NTT starts at zetas[1]
 
 // r0 - pointer to the polynomial (r)

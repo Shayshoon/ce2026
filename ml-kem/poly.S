@@ -32,6 +32,20 @@ KYBER_NAMESPACE(poly_add):
 // r2 - pointer to the second input (b)
 // r3-r12, lr - working regs
 
+    @ each thing is 16 bits.
+    add r5, r1, #512
+    loop_start:
+    ldrh r3, [r1], #2 // r3 = a[0]
+    ldrh r4, [r2], #2 // r4 = b[0]
+    add r3, r3, r4 // r3 = a[0] + b[0]
+    strh r3, [r0], #2 // store the result and advance the pointer
+    cmp r1, r5 // check if we have processed all 256 coefficients (512 bytes)
+    bne loop_start // if not done, repeat
+    loop_end:
+    
+@     unsigned int i;
+@     for(i=0;i<KYBER_N;i++)
+@     r->coeffs[i] = a->coeffs[i] + b->coeffs[i];
     // TODO: loop over the 256 coefficients and add them
 
     pop {r4-r11, pc}  // recover callee saved registers and return to the C caller
@@ -54,6 +68,17 @@ KYBER_NAMESPACE(poly_sub):
 // r3-r12, lr - working regs
 
     // TODO: loop over the 256 coefficients and subtract them
+        @ each thing is 16 bits.
+    add r5, r1, #512
+    sub_loop:
+    ldrh r3, [r1], #2 // r3 = a[0]
+    ldrh r4, [r2], #2 // r4 = b[0]
+    sub r3, r3, r4 // r3 = a[0] - b[0]
+    strh r3, [r0], #2 // store the result and advance the pointer
+    cmp r1, r5 // check if we have processed all 256 coefficients (512 bytes)
+    bne sub_loop // if not done, repeat
+    sub_end:
+
 
     pop {r4-r11, pc}  // recover callee saved registers and return to the C caller
 
