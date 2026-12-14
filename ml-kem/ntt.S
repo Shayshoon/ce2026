@@ -18,9 +18,9 @@
 .syntax unified
 .thumb
 
-// q = 3329, qinv = -q^-1 mod 2^16 = 3327
-
-// TODO: macros (montgomery_mul, butterfly, ...) go here
+// q = 3329
+// -qinv = -q^-1 mod 2^16 = 3327 (the C code uses qinv = -3327 and subtracts m*q;
+// we use +3327 and add m*q, because smlabb can only add. same result mod q.)
 
 .section .rodata // read-only data: stored in flash next to the code, but not in .text
 .align 2
@@ -47,8 +47,7 @@ zetas:
     .hword -108, -308, 996, 991, 958, -1460, 1522, 1628
 
 // KYBER_NAMESPACE(ntt) expands to pqcrystals_kyber768_ref_ntt, the name the C code calls.
-// rename the C ntt() in ntt.c (e.g. to ntt_ref) before adding this file to the Makefile,
-// otherwise the linker sees two definitions.
+// the C version in ntt.c is renamed to ntt_ref so the two don't clash.
 .text // back to the code section
 .global KYBER_NAMESPACE(ntt)
 .align 2
@@ -62,62 +61,60 @@ KYBER_NAMESPACE(ntt):
     movt r1, #:upper16:zetas //   the linker fills in the two 16 bit halves of the address)
     add r1, r1, #2 // skip zetas[0], the forward NTT starts at zetas[1]
 
-// r0 - pointer to the polynomial (r)
-// r1 - pointer to the next zeta
-// r2-r12, lr - working regs
-    
-    movw r11, #3329 // r11 = q
-    movw r12, #3327
-    neg  r12, r12   // r12 = qinv = -3327
-    
-    add r7, r0, #512
-    movw r2, #256 // r2 = len
-    layer_start:
-    
-    mov r3, r0 // r3 = start
-    block_start:
+// r0  - pointer to the polynomial (r), never changes
+// r1  - pointer to the next zeta
+// r2  - len in bytes (256, 128, ..., 4 = 128 ... 2 coefficients)
+// r3  - address of the current block start
+// r4  - end address of the block's first half (start + len)
+// r5  - zeta of the current block
+// r6  - address of r[j] (inner loop pointer)
+// r7  - end address of the polynomial (r0 + 512)
+// r8  - r[j] / r[j + len]
+// r9  - zeta * r[j + len]
+// r10 - montgomery temp; ends as t in its top 16 bits
+// r12 - constants: bottom16 = q, top16 = -qinv
+
+    movw r12, #3329 // r12.bottom16 = q
+    movt r12, #3327 // r12.top16 = -qinv
+
+    add r7, r0, #512 // r7 = end of the polynomial (256 coefficients * 2 bytes)
+    movw r2, #256 // r2 = len = 128 coefficients = 256 bytes
+    layer_start: // for len = 128 ... 2
+
+    mov r3, r0 // r3 = start = &r[0]
+    block_start: // for each block of 2*len coefficients
     ldrsh r5, [r1], #2 // r5 = zeta = zetas[k++]
-    
-    add r4, r3, r2
+
+    add r4, r3, r2 // r4 = start + len (end of the inner loop)
     mov r6, r3 // r6 = j = start
-    inner_start:
+    inner_start: // for j = start ... start + len - 1
 
-    ldrsh r8, [r6, r2] // r8 = r[j + len]
-    mul r9, r5, r8 // r9 = zeta * r[j + len]
+    // montgomery multiplication: t = zeta * r[j + len] * 2^-16 mod q
+    ldrsh r8, [r6, r2] // r8 = b = r[j + len]
+    smulbb r9, r5, r8 // r9 = a = zeta * b                      (32 bit)
+    smultb r10, r12, r9 // r10 = m = -qinv * a                  (only the low 16 bits matter)
+    smlabb r10, r10, r12, r9 // r10 = m*q + a -> low 16 bits are 0, top 16 bits = t
 
-    mul r10, r9, r12 // r10 = t = (int64_t)(int32_t)a*QINV
-    sxth r10, r10
-    mls  r10, r10, r11, r9
-    asr  r10, r10, #16 // r10 = t = a - (int64_t)t*Q
-@   a = zeta * r[j + len]
-@   int32_t t = ;
-
-@   t = (int64_t)(int32_t)a*QINV;
-@   t = (a - (int64_t)t*Q) >> 32;
-@   return t;
-    // inner loop body
-@         r[j + len] = r[j] - t;
-@         r[j] = r[j] + t;
-    @ t= r10
-
+    // butterfly: r[j + len] = r[j] - t,  r[j] = r[j] + t
+    // t is in the top 16 bits of r10, so the asr is done by the operand shift (no extra instruction)
     ldrsh r8, [r6] // r8 = r[j]
-    sub r8, r8, r10 // r8 = r[j] - t
-    strh r8, [r6, r2] // r[j + len] = r8
-    
-    add r8, r8, r10, lsl #1 // r8 = r[j] + t
-    strh r8, [r6], #2 // r[j] = r8
+    sub r8, r8, r10, asr #16 // r8 = r[j] - t
+    strh r8, [r6, r2] // r[j + len] = r[j] - t
+
+    add r8, r8, r10, asr #15 // r8 = (r[j] - t) + 2t = r[j] + t  (asr #15 = 2t exactly, low bits are 0)
+    strh r8, [r6], #2 // r[j] = r[j] + t, then j++ (2 bytes)
 
     cmp r6, r4
     bne inner_start
     inner_end:
-    
-    add r3, r2, r6
-    cmp r3, r7
+
+    add r3, r2, r6 // next block: start = j + len = start + 2*len
+    cmp r3, r7 // reached the end of the polynomial?
     bne block_start
     block_end:
-    
-    lsr r2, r2, #1
-    cmp r2, #4
+
+    lsr r2, r2, #1 // len /= 2
+    cmp r2, #4 // stop after the len = 2 coefficients (4 bytes) layer
     bge layer_start
     layer_end:
 
