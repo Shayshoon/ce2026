@@ -77,6 +77,7 @@ KYBER_NAMESPACE(ntt):
     block_start:
     ldrsh r5, [r1], #2 // r5 = zeta = zetas[k++]
     
+    add r4, r3, r2
     mov r6, r3 // r6 = j = start
     inner_start:
 
@@ -107,7 +108,6 @@ KYBER_NAMESPACE(ntt):
     strh r8, [r0, r6, lsl #1] // r[j] = r8
 
     add r6, r6, #1
-    add r4, r3, r2
     cmp r6, r4
     blt inner_start
     inner_end:

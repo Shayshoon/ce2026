@@ -35,10 +35,11 @@ KYBER_NAMESPACE(poly_add):
     @ each thing is 16 bits.
     add r5, r1, #512
     loop_start:
-    ldrh r3, [r1], #2 // r3 = a[0]
-    ldrh r4, [r2], #2 // r4 = b[0]
-    add r3, r3, r4 // r3 = a[0] + b[0]
-    strh r3, [r0], #2 // store the result and advance the pointer
+    
+    ldr r3, [r1], #4 // r3 = a[0]
+    ldr r4, [r2], #4 // r4 = b[0]
+    sadd16 r3, r3, r4 // r3 = a[0] + b[0]
+    str r3, [r0], #4 // store the result and advance the pointer
     cmp r1, r5 // check if we have processed all 256 coefficients (512 bytes)
     bne loop_start // if not done, repeat
     loop_end:
@@ -71,10 +72,10 @@ KYBER_NAMESPACE(poly_sub):
         @ each thing is 16 bits.
     add r5, r1, #512
     sub_loop:
-    ldrh r3, [r1], #2 // r3 = a[0]
-    ldrh r4, [r2], #2 // r4 = b[0]
-    sub r3, r3, r4 // r3 = a[0] - b[0]
-    strh r3, [r0], #2 // store the result and advance the pointer
+    ldr r3, [r1], #4 // r3 = a[0]
+    ldr r4, [r2], #4 // r4 = b[0]
+    ssub16 r3, r3, r4 // r3 = a[0] - b[0]
+    str r3, [r0], #4 // store the result and advance the pointer
     cmp r1, r5 // check if we have processed all 256 coefficients (512 bytes)
     bne sub_loop // if not done, repeat
     sub_end:
