@@ -6,6 +6,10 @@
 #include "hal.h"
 #include "randombytes.h"
 #include "poly.h"
+#include "polyvec.h"
+#include "ntt.h"
+#include "indcpa.h"
+#include "symmetric.h"
 
 #include "testvectors.inc"
 
@@ -220,6 +224,180 @@ static void run_speed(void)
     hal_send_str("Benchmarks completed!\n");
 }
 
+// ---------------------------------------------------------------------------
+// profiling: cycles of each building block (one call each), times how often
+// it is called in one keygen / encaps / decaps (counted from indcpa.c and kem.c).
+// each line shows the total cost per operation and its share of that operation,
+// so the biggest percentages are the bottlenecks.
+//
+// only "top level" calls are counted, so nothing is counted twice:
+// e.g. poly_ntt already contains ntt + poly_reduce, and
+// polyvec_basemul_acc already contains 3 poly_basemul + 2 poly_add + 1 poly_reduce.
+// lines with calls 0/0/0 are only there to compare asm vs C.
+// ---------------------------------------------------------------------------
+
+// the C reference versions (*_ref) only exist in commits where the asm version
+// replaced them. weak references: if a commit doesn't have one, its address is
+// NULL and that line is skipped, so this test.c works on every commit.
+// (the asm label gives the real symbol name; the prof_ name avoids clashing with the headers)
+extern void prof_ntt_ref(int16_t r[256])
+    __asm__("pqcrystals_kyber768_ref_ntt_ref") __attribute__((weak));
+extern void prof_poly_add_ref(poly *r, const poly *a, const poly *b)
+    __asm__("pqcrystals_kyber768_ref_poly_add_ref") __attribute__((weak));
+extern void prof_poly_sub_ref(poly *r, const poly *a, const poly *b)
+    __asm__("pqcrystals_kyber768_ref_poly_sub_ref") __attribute__((weak));
+
+static uint64_t prof_total[3]; // measured cycles of keygen, encaps, decaps
+static uint64_t prof_sum[3];   // sum of all profiled blocks per operation
+
+#ifndef MPS2_AN386
+// percentage of part in total (0 if total is unknown)
+static unsigned percent(uint64_t part, uint64_t total)
+{
+    return total ? (unsigned)((part * 100) / total) : 0;
+}
+#endif
+
+// prints one profiling line and adds it to the per-operation sums
+static void print_profile(const char *name, uint64_t cycles,
+                          unsigned kg, unsigned enc, unsigned dec)
+{
+    char str[200];
+#ifdef MPS2_AN386
+    (void)cycles;
+    sprintf(str, "%s: [not meaningful in qemu] | calls kg/enc/dec: %u/%u/%u",
+            name, kg, enc, dec);
+#else
+    uint64_t t_kg = cycles * kg, t_enc = cycles * enc, t_dec = cycles * dec;
+    prof_sum[0] += t_kg;
+    prof_sum[1] += t_enc;
+    prof_sum[2] += t_dec;
+    sprintf(str, "%s: %llu | calls kg/enc/dec: %u/%u/%u | kg %llu (%u%%) enc %llu (%u%%) dec %llu (%u%%)",
+            name, (unsigned long long)cycles, kg, enc, dec,
+            (unsigned long long)t_kg, percent(t_kg, prof_total[0]),
+            (unsigned long long)t_enc, percent(t_enc, prof_total[1]),
+            (unsigned long long)t_dec, percent(t_dec, prof_total[2]));
+#endif
+    hal_send_str(str);
+}
+
+// time one call of CALL, then print it with its call counts
+#define PROFILE(NAME, KG, ENC, DEC, CALL)            \
+    do {                                             \
+        uint64_t prof_t0 = hal_get_time();           \
+        CALL;                                        \
+        uint64_t prof_t1 = hal_get_time();           \
+        print_profile(NAME, prof_t1 - prof_t0, KG, ENC, DEC); \
+    } while (0)
+
+// fill a polynomial with random coefficients in [0, q)
+static void random_poly(poly *p)
+{
+    randombytes((uint8_t *)p->coeffs, sizeof(p->coeffs));
+    poly_reduce(p);
+}
+
+static void run_profile(void)
+{
+    static polyvec mat[KYBER_K];
+    static polyvec va, vb;
+    static poly a, b, r;
+    static uint8_t seed[KYBER_SYMBYTES];
+    static uint8_t pk[pqcrystals_kyber768_ref_PUBLICKEYBYTES];
+    static uint8_t sk[pqcrystals_kyber768_ref_SECRETKEYBYTES];
+    static uint8_t ct[pqcrystals_kyber768_ref_CIPHERTEXTBYTES];
+    static uint8_t ss[pqcrystals_kyber768_ref_BYTES];
+    static uint8_t buf[KYBER_POLYVECBYTES];
+    static uint8_t msg[KYBER_INDCPA_MSGBYTES];
+    static uint8_t out[64];
+    unsigned int i;
+    uint64_t t0;
+    char str[200];
+
+    hal_send_str("\n=== Profiling (cycles per call | calls | total per operation (% of it)) ===\n");
+
+    // totals of the three operations, used for the percentages
+    t0 = hal_get_time();
+    pqcrystals_kyber768_ref_keypair(pk, sk);
+    prof_total[0] = hal_get_time() - t0;
+    t0 = hal_get_time();
+    pqcrystals_kyber768_ref_enc(ct, ss, pk);
+    prof_total[1] = hal_get_time() - t0;
+    t0 = hal_get_time();
+    pqcrystals_kyber768_ref_dec(ss, ct, sk);
+    prof_total[2] = hal_get_time() - t0;
+    prof_sum[0] = prof_sum[1] = prof_sum[2] = 0;
+
+    randombytes(seed, sizeof(seed));
+    randombytes(msg, sizeof(msg));
+    random_poly(&a);
+    random_poly(&b);
+    for (i = 0; i < KYBER_K; i++) {
+        random_poly(&va.vec[i]);
+        random_poly(&vb.vec[i]);
+    }
+
+    //                                                    kg enc dec
+    hal_send_str("-- keccak (hashing / sampling) --");
+    PROFILE("gen_matrix (9 polys, shake128)",              1, 1, 1, gen_matrix(mat, seed, 0));
+    PROFILE("poly_getnoise_eta1 (shake256 + cbd)",         6, 3, 3, poly_getnoise_eta1(&r, seed, 0));
+    PROFILE("poly_getnoise_eta2 (shake256 + cbd)",         0, 4, 4, poly_getnoise_eta2(&r, seed, 0));
+    PROFILE("hash_h (sha3-256 of pk)",                     1, 1, 0, hash_h(out, pk, sizeof(pk)));
+    PROFILE("hash_g (sha3-512, 64 bytes)",                 1, 1, 1, hash_g(out, out, 2 * KYBER_SYMBYTES));
+    PROFILE("rkprf (shake256 of ct)",                      0, 0, 1, rkprf(out, seed, ct));
+
+    hal_send_str("-- ntt / multiplication --");
+    r = a; PROFILE("poly_ntt (ntt + reduce)",              6, 3, 6, poly_ntt(&r));
+    r = a; PROFILE("  ntt (current, inside poly_ntt)",     0, 0, 0, ntt(r.coeffs));
+    if (prof_ntt_ref) {
+        r = a; PROFILE("  ntt_ref (C, comparison)",        0, 0, 0, prof_ntt_ref(r.coeffs));
+    } else {
+        hal_send_str("  ntt_ref (C, comparison): not in this commit");
+    }
+    r = a; PROFILE("poly_invntt_tomont",                   0, 4, 5, poly_invntt_tomont(&r));
+    PROFILE("polyvec_basemul_acc_montgomery",              3, 4, 5, polyvec_basemul_acc_montgomery(&r, &va, &vb));
+    PROFILE("  poly_basemul_montgomery (inside acc)",      0, 0, 0, poly_basemul_montgomery(&r, &a, &b));
+    r = a; PROFILE("poly_tomont",                          3, 0, 0, poly_tomont(&r));
+    r = a; PROFILE("poly_reduce (direct calls)",           3, 4, 5, poly_reduce(&r));
+
+    hal_send_str("-- add / sub --");
+    PROFILE("poly_add (current, direct calls)",            3, 5, 5, poly_add(&r, &a, &b));
+    if (prof_poly_add_ref) {
+        PROFILE("  poly_add_ref (C, comparison)",          0, 0, 0, prof_poly_add_ref(&r, &a, &b));
+    } else {
+        hal_send_str("  poly_add_ref (C, comparison): not in this commit");
+    }
+    PROFILE("poly_sub (current)",                          0, 0, 1, poly_sub(&r, &a, &b));
+    if (prof_poly_sub_ref) {
+        PROFILE("  poly_sub_ref (C, comparison)",          0, 0, 0, prof_poly_sub_ref(&r, &a, &b));
+    } else {
+        hal_send_str("  poly_sub_ref (C, comparison): not in this commit");
+    }
+
+    hal_send_str("-- (de)serialization / compression --");
+    PROFILE("polyvec_compress (10 bit)",                   0, 1, 1, polyvec_compress(ct, &va));
+    PROFILE("poly_compress (4 bit)",                       0, 1, 1, poly_compress(ct, &a));
+    PROFILE("polyvec_decompress (10 bit)",                 0, 0, 1, polyvec_decompress(&vb, ct));
+    PROFILE("poly_decompress (4 bit)",                     0, 0, 1, poly_decompress(&r, ct));
+    PROFILE("polyvec_tobytes",                             2, 0, 0, polyvec_tobytes(buf, &va));
+    PROFILE("polyvec_frombytes",                           0, 1, 2, polyvec_frombytes(&vb, buf));
+    PROFILE("poly_frommsg",                                0, 1, 1, poly_frommsg(&r, msg));
+    PROFILE("poly_tomsg",                                  0, 0, 1, poly_tomsg(msg, &a));
+
+#ifdef MPS2_AN386
+    (void)str;
+#else
+    // what the profiled blocks cover; the rest is packing, memcpy, verify, ...
+    sprintf(str, "profiled total: kg %llu of %llu (%u%%) | enc %llu of %llu (%u%%) | dec %llu of %llu (%u%%)",
+            (unsigned long long)prof_sum[0], (unsigned long long)prof_total[0], percent(prof_sum[0], prof_total[0]),
+            (unsigned long long)prof_sum[1], (unsigned long long)prof_total[1], percent(prof_sum[1], prof_total[1]),
+            (unsigned long long)prof_sum[2], (unsigned long long)prof_total[2], percent(prof_sum[2], prof_total[2]));
+    hal_send_str(str);
+#endif
+
+    hal_send_str("Profiling completed!\n");
+}
+
 static void run_stack(void)
 {
     uint8_t pk[pqcrystals_kyber768_ref_PUBLICKEYBYTES];
@@ -288,6 +466,7 @@ int main(void)
     test_result = run_test();
 
     run_speed();
+    run_profile();
     run_stack();
 
     if(test_result != 0) {
