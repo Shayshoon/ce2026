@@ -1,7 +1,6 @@
 92ff640
 
 === Test 1: SHAKE256 Test Vector ===
-
 ✓ SHAKE256 test vector PASSED
 
 
