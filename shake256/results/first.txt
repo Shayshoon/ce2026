@@ -15,3 +15,10 @@ Measuring KeccakF1600 stack usage...
 stack usage for KeccakF1600: 300 bytes
 Stack measurements completed!
 *** ALL GOOD ***
+
+=== Code Size Analysis ===
+   text    data     bss     dec     hex filename
+   1723       0       0    1723     6bb obj/test.c.o
+    908       0       0     908     38c obj/shake256.c.o
+   2404       0       0    2404     964 obj/keccakf1600.S.o
+   5035       0       0    5035    13ab (TOTALS)

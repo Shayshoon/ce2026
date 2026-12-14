@@ -1,0 +1,21 @@
+1d3642d
+
+
+
+=== Code Size Analysis ===
+   text    data     bss     dec     hex filename
+  11775       0       0   11775    2dff obj/test.c.o
+    556       0       0     556     22c obj/kem.c.o
+   1044       0       0    1044     414 obj/indcpa.c.o
+   1232       0       0    1232     4d0 obj/poly.c.o
+    696       0       0     696     2b8 obj/polyvec.c.o
+    776       0       0     776     308 obj/ntt.c.o
+     60       0       0      60      3c obj/reduce.c.o
+    172       0       0     172      ac obj/cbd.c.o
+    364       0       0     364     16c obj/verify.c.o
+    208       0       0     208      d0 obj/symmetric-shake.c.o
+   1604       0       0    1604     644 obj/fips202.c.o
+    380       0       0     380     17c obj/ntt.S.o
+   8096       0       0    8096    1fa0 obj/keccakf1600.S.o
+     64       0       0      64      40 obj/poly.S.o
+  27027       0       0   27027    6993 (TOTALS)
