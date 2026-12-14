@@ -1,0 +1,105 @@
+bb85a04
+
+=== Test 1: Keypair Generation ===
+
+✓ Keypair generation test vector PASSED
+
+
+=== Test 2: Encapsulation ===
+
+✓ Encapsulation test vector PASSED
+
+
+=== Test 3: Decapsulation ===
+
+✓ Decapsulation test vector PASSED
+
+
+=== Test 4: Functional KEM Test ===
+
+✓ Functional KEM test PASSED
+
+
+=== Benchmarks ===
+
+cycles for poly_ntt:
+35831
+
+cycles for keypair generation:
+1325375
+
+cycles for encapsulation:
+1481013
+
+cycles for decapsulation:
+1741811
+
+Benchmarks completed!
+
+
+=== Profiling (cycles per call | calls | total per operation (% of it)) ===
+
+-- keccak (hashing / sampling) --
+gen_matrix (9 polys, shake128): 555768 | calls kg/enc/dec: 1/1/1 | kg 555768 (41%) enc 555768 (37%) dec 555768 (31%)
+poly_getnoise_eta1 (shake256 + cbd): 23854 | calls kg/enc/dec: 6/3/3 | kg 143124 (10%) enc 71562 (4%) dec 71562 (4%)
+poly_getnoise_eta2 (shake256 + cbd): 23853 | calls kg/enc/dec: 0/4/4 | kg 0 (0%) enc 95412 (6%) dec 95412 (5%)
+hash_h (sha3-256 of pk): 172914 | calls kg/enc/dec: 1/1/0 | kg 172914 (13%) enc 172914 (11%) dec 0 (0%)
+hash_g (sha3-512, 64 bytes): 20378 | calls kg/enc/dec: 1/1/1 | kg 20378 (1%) enc 20378 (1%) dec 20378 (1%)
+rkprf (shake256 of ct): 193947 | calls kg/enc/dec: 0/0/1 | kg 0 (0%) enc 0 (0%) dec 193947 (11%)
+-- ntt / multiplication --
+poly_ntt (ntt + reduce): 35832 | calls kg/enc/dec: 6/3/6 | kg 214992 (16%) enc 107496 (7%) dec 214992 (12%)
+  ntt (current, inside poly_ntt): 30695 | calls kg/enc/dec: 0/0/0 | kg 0 (0%) enc 0 (0%) dec 0 (0%)
+  ntt_ref (C, comparison): not in this commit
+poly_invntt_tomont: 45769 | calls kg/enc/dec: 0/4/5 | kg 0 (0%) enc 183076 (12%) dec 228845 (13%)
+polyvec_basemul_acc_montgomery: 53966 | calls kg/enc/dec: 3/4/5 | kg 161898 (12%) enc 215864 (14%) dec 269830 (15%)
+  poly_basemul_montgomery (inside acc): 15180 | calls kg/enc/dec: 0/0/0 | kg 0 (0%) enc 0 (0%) dec 0 (0%)
+poly_tomont: 5185 | calls kg/enc/dec: 3/0/0 | kg 15555 (1%) enc 0 (0%) dec 0 (0%)
+poly_reduce (direct calls): 4926 | calls kg/enc/dec: 3/4/5 | kg 14778 (1%) enc 19704 (1%) dec 24630 (1%)
+-- add / sub --
+poly_add (current, direct calls): 2110 | calls kg/enc/dec: 3/5/5 | kg 6330 (0%) enc 10550 (0%) dec 10550 (0%)
+  poly_add_ref (C, comparison): not in this commit
+poly_sub (current): 2110 | calls kg/enc/dec: 0/0/1 | kg 0 (0%) enc 0 (0%) dec 2110 (0%)
+  poly_sub_ref (C, comparison): not in this commit
+-- (de)serialization / compression --
+polyvec_compress (10 bit): 13008 | calls kg/enc/dec: 0/1/1 | kg 0 (0%) enc 13008 (0%) dec 13008 (0%)
+poly_compress (4 bit): 3081 | calls kg/enc/dec: 0/1/1 | kg 0 (0%) enc 3081 (0%) dec 3081 (0%)
+polyvec_decompress (10 bit): 7295 | calls kg/enc/dec: 0/0/1 | kg 0 (0%) enc 0 (0%) dec 7295 (0%)
+poly_decompress (4 bit): 2746 | calls kg/enc/dec: 0/0/1 | kg 0 (0%) enc 0 (0%) dec 2746 (0%)
+polyvec_tobytes: 8566 | calls kg/enc/dec: 2/0/0 | kg 17132 (1%) enc 0 (0%) dec 0 (0%)
+polyvec_frombytes: 7778 | calls kg/enc/dec: 0/1/2 | kg 0 (0%) enc 7778 (0%) dec 15556 (0%)
+poly_frommsg: 6441 | calls kg/enc/dec: 0/1/1 | kg 0 (0%) enc 6441 (0%) dec 6441 (0%)
+poly_tomsg: 3356 | calls kg/enc/dec: 0/0/1 | kg 0 (0%) enc 0 (0%) dec 3356 (0%)
+profiled total: kg 1322869 of 1325082 (99%) | enc 1483032 of 1485741 (99%) | dec 1739507 of 1744510 (99%)
+Profiling completed!
+
+
+=== Stack Usage Measurements ===
+
+Measuring keypair generation stack usage...
+
+stack usage for keypair generation: 10464 bytes
+Measuring encapsulation stack usage...
+
+stack usage for encapsulation: 13600 bytes
+Measuring decapsulation stack usage...
+
+stack usage for decapsulation: 14664 bytes
+Stack measurements completed!
+
+
+*** ALL GOOD ***
+
+=== Code Size Analysis ===
+   text    data     bss     dec     hex filename
+  15119       0   15248   30367    769f obj/test.c.o
+    556       0       0     556     22c obj/kem.c.o
+   1044       0       0    1044     414 obj/indcpa.c.o
+   1232       0       0    1232     4d0 obj/poly.c.o
+    696       0       0     696     2b8 obj/polyvec.c.o
+    776       0       0     776     308 obj/ntt.c.o
+     60       0       0      60      3c obj/reduce.c.o
+    172       0       0     172      ac obj/cbd.c.o
+    364       0       0     364     16c obj/verify.c.o
+    208       0       0     208      d0 obj/symmetric-shake.c.o
+   7424       0       0    7424    1d00 obj/fips202.c.o
+  27651       0   15248   42899    a793 (TOTALS)

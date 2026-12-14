@@ -26,13 +26,13 @@
 - part a
 - part b
 - approach - describe your approach and a concrete challenge
-- tricks a
-- tricks b
+- tricks a - what tricks you used
+- tricks b - what tricks you used
 - explain
 - benchmarks
-- metric a
-- metric b
-- interpret
+- metric a - show results of metrics needed for shake256
+- metric b - show results of metrics needed for ml-kem
+- interpret - interpret metric results, what improved and why?
 - plan - approach remaining plan per part, or both parts done
 - q1
 - q2
