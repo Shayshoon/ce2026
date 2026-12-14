@@ -69,11 +69,12 @@ KYBER_NAMESPACE(ntt):
     movw r11, #3329 // r11 = q
     movw r12, #3327
     neg  r12, r12   // r12 = qinv = -3327
-
-    movw r2, #128 // r2 = len
+    
+    add r7, r0, #512
+    movw r2, #256 // r2 = len
     layer_start:
     
-    movw r3, #0 // r3 = start
+    mov r3, r0 // r3 = start
     block_start:
     ldrsh r5, [r1], #2 // r5 = zeta = zetas[k++]
     
@@ -81,8 +82,7 @@ KYBER_NAMESPACE(ntt):
     mov r6, r3 // r6 = j = start
     inner_start:
 
-    add r7, r6, r2 // r7 = j + len
-    ldrsh r8, [r0, r7, lsl #1] // r8 = r[j + len]
+    ldrsh r8, [r6, r2] // r8 = r[j + len]
     mul r9, r5, r8 // r9 = zeta * r[j + len]
 
     mul r10, r9, r12 // r10 = t = (int64_t)(int32_t)a*QINV
@@ -100,25 +100,24 @@ KYBER_NAMESPACE(ntt):
 @         r[j] = r[j] + t;
     @ t= r10
 
-    ldrsh r8, [r0, r6, lsl #1] // r8 = r[j]
+    ldrsh r8, [r6] // r8 = r[j]
     sub r8, r8, r10 // r8 = r[j] - t
-    strh r8, [r0, r7, lsl #1] // r[j + len] = r8
+    strh r8, [r6, r2] // r[j + len] = r8
     
     add r8, r8, r10, lsl #1 // r8 = r[j] + t
-    strh r8, [r0, r6, lsl #1] // r[j] = r8
+    strh r8, [r6], #2 // r[j] = r8
 
-    add r6, r6, #1
     cmp r6, r4
-    blt inner_start
+    bne inner_start
     inner_end:
     
     add r3, r2, r6
-    cmp r3, #256
-    blt block_start
+    cmp r3, r7
+    bne block_start
     block_end:
     
     lsr r2, r2, #1
-    cmp r2, #2
+    cmp r2, #4
     bge layer_start
     layer_end:
 
