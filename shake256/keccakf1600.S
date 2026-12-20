@@ -94,17 +94,17 @@ round_constants:
 
 // load the even words of row 0 into r3-r7 and the odd words into r8-r12.
 // these are the starting values of the column parities.
-.macro parity_row0
-        ldr r3, [r0, #0]
-        ldr r4, [r0, #8]
-        ldr r5, [r0, #16]
-        ldr r6, [r0, #24]
-        ldr r7, [r0, #32]
-        ldr r8, [r0, #4]
-        ldr r9, [r0, #12]
-        ldr r10, [r0, #20]
-        ldr r11, [r0, #28]
-        ldr r12, [r0, #36]
+.macro parity_row0 src
+        ldr r3, [\src, #0]
+        ldr r4, [\src, #8]
+        ldr r5, [\src, #16]
+        ldr r6, [\src, #24]
+        ldr r7, [\src, #32]
+        ldr r8, [\src, #4]
+        ldr r9, [\src, #12]
+        ldr r10, [\src, #20]
+        ldr r11, [\src, #28]
+        ldr r12, [\src, #36]
 .endm
 
 // xor the 10 words of the row at byte offset \base into the parities.
@@ -112,28 +112,28 @@ round_constants:
 // and the load has time to finish. the last word of a row (odd word of column 4, in lr)
 // is xored at the start of the next row; \first = 1 for the first row, which has nothing pending.
 // after the last row, one more "eor r12, r12, lr" finishes it.
-.macro parity_row base, first=0
-        ldr r2, [r0, #\base+0]
+.macro parity_row src, base, first=0
+        ldr r2, [\src, #\base+0]
     .if \first == 0
         eor r12, r12, lr
     .endif
-        ldr lr, [r0, #\base+8]
+        ldr lr, [\src, #\base+8]
         eor r3, r3, r2
-        ldr r2, [r0, #\base+16]
+        ldr r2, [\src, #\base+16]
         eor r4, r4, lr
-        ldr lr, [r0, #\base+24]
+        ldr lr, [\src, #\base+24]
         eor r5, r5, r2
-        ldr r2, [r0, #\base+32]
+        ldr r2, [\src, #\base+32]
         eor r6, r6, lr
-        ldr lr, [r0, #\base+4]
+        ldr lr, [\src, #\base+4]
         eor r7, r7, r2
-        ldr r2, [r0, #\base+12]
+        ldr r2, [\src, #\base+12]
         eor r8, r8, lr
-        ldr lr, [r0, #\base+20]
+        ldr lr, [\src, #\base+20]
         eor r9, r9, r2
-        ldr r2, [r0, #\base+28]
+        ldr r2, [\src, #\base+28]
         eor r10, r10, lr
-        ldr lr, [r0, #\base+36]
+        ldr lr, [\src, #\base+36]
         eor r11, r11, r2
 .endm
 
@@ -155,38 +155,39 @@ round_constants:
     .endif
 .endm
 
-// one chi output: \out = \a xor (\c and not \b), stored at r1+\dst.
+// one chi output: \out = \a xor (\c and not \b), stored at \dstreg+\dst.
 // if \iota is 1, the round constant (in lr) is xored in too.
-.macro chi_out out, a, b, c, dst, iota=0
+.macro chi_out out, a, b, c, dstreg, dst, iota=0
         bic \out, \c, \b
         eor \out, \out, \a
     .if \iota
         eor \out, \out, lr
     .endif
-        str \out, [r1, #\dst]
+        str \out, [\dstreg, #\dst]
 .endm
 
 // one half of a new row: the even (or odd) words of the 5 lanes that pi moves into it.
+//   \src, \dstreg   registers holding the source and destination state (r0 or sp)
 //   \dst            byte offset in the destination of the row's first word
 //   \l0-\l4         byte offsets in the source of the 5 words (pi decides which lanes)
 //   \d0-\d4         stack offsets of the mixing term for each word (theta)
 //   \rot0-\rot4     32-bit rotation of each word (rho on the interleaved halves)
 //   \iota           1 for row 0: load the next round constant and xor it into the first word
 // chi only mixes even words with even words and odd with odd, so each half is done on its own.
-.macro half_row dst, l0, l1, l2, l3, l4, d0, d1, d2, d3, d4, rot0, rot1, rot2, rot3, rot4, iota=0
+.macro half_row src, dstreg, dst, l0, l1, l2, l3, l4, d0, d1, d2, d3, d4, rot0, rot1, rot2, rot3, rot4, iota=0
         // load everything first, so the loads run back to back
-        ldr r3, [r0, #\l0]
-        ldr r4, [r0, #\l1]
-        ldr r5, [r0, #\l2]
-        ldr r6, [r0, #\l3]
-        ldr r7, [r0, #\l4]
+        ldr r3, [\src, #\l0]
+        ldr r4, [\src, #\l1]
+        ldr r5, [\src, #\l2]
+        ldr r6, [\src, #\l3]
+        ldr r7, [\src, #\l4]
         ldr r8, [sp, #\d0]
         ldr r9, [sp, #\d1]
         ldr r10, [sp, #\d2]
         ldr r11, [sp, #\d3]
         ldr r12, [sp, #\d4]
     .if \iota
-        ldr lr, [r2], #4        // next round constant word
+        ldr lr, [r1], #4        // next round constant word
     .endif
         // theta
         eor r3, r3, r8
@@ -201,11 +202,56 @@ round_constants:
         rotr r6, \rot3
         rotr r7, \rot4
         // chi (and iota on the first word of row 0)
-        chi_out r8,  r3, r4, r5, \dst+0, \iota
-        chi_out r9,  r4, r5, r6, \dst+8
-        chi_out r10, r5, r6, r7, \dst+16
-        chi_out r11, r6, r7, r3, \dst+24
-        chi_out r12, r7, r3, r4, \dst+32
+        chi_out r8,  r3, r4, r5, \dstreg, \dst+0, \iota
+        chi_out r9,  r4, r5, r6, \dstreg, \dst+8
+        chi_out r10, r5, r6, r7, \dstreg, \dst+16
+        chi_out r11, r6, r7, r3, \dstreg, \dst+24
+        chi_out r12, r7, r3, r4, \dstreg, \dst+32
+.endm
+
+// one full round: read the state at \src, write the new state at \dst.
+// \src and \dst are r0 (the caller's state) and sp (the stack buffer), in either order.
+.macro round src, dst
+        // column parities: even parities in r3-r7, odd parities in r8-r12
+        parity_row0 \src
+        parity_row \src, 40, 1
+        parity_row \src, 80
+        parity_row \src, 120
+        parity_row \src, 160
+        eor r12, r12, lr
+
+        // mixing terms of the 5 columns (x, even parity of x-1, odd parity of x+1, odd parity of x-1, even parity of x+1)
+        theta_col 0, r7, r9,  r12, r4
+        theta_col 1, r3, r10, r8,  r5
+        theta_col 2, r4, r11, r9,  r6
+        theta_col 3, r5, r12, r10, r7
+        theta_col 4, r6, r8,  r11, r3
+
+        // now build the new state one half-row at a time, into the destination.
+        // pi moves lane (x,y) to lane (y, 2x+3y), so new row Y comes from lanes (x+3Y, x), x = 0..4.
+        // a lane rotated by an odd amount swaps its even and odd words, which is why some
+        // "even" half-rows load odd words.
+        // half_row src, dst, dst offset, 5 source offsets, 5 mixing-term offsets, 5 word rotations [, iota]
+        // row 0, even words, from lanes 0,0(even) 1,1(even) 2,2(odd) 3,3(odd) 4,4(even); rho by 0, 44, 43, 21, 14
+        half_row \src, \dst, 0, 0, 48, 100, 148, 192, 200, 204, 228, 232, 216, 0, 10, 10, 21, 25, 1
+        // row 0, odd words, from lanes 0,0(odd) 1,1(odd) 2,2(even) 3,3(even) 4,4(odd); rho by 0, 44, 43, 21, 14
+        half_row \src, \dst, 4, 4, 52, 96, 144, 196, 220, 224, 208, 212, 236, 0, 10, 11, 22, 25, 1
+        // row 1, even words, from lanes 3,0(even) 4,1(even) 0,2(odd) 1,3(odd) 2,4(odd); rho by 28, 20, 3, 45, 61
+        half_row \src, \dst, 40, 24, 72, 84, 132, 180, 212, 216, 220, 224, 228, 18, 22, 30, 9, 1
+        // row 1, odd words, from lanes 3,0(odd) 4,1(odd) 0,2(even) 1,3(even) 2,4(even); rho by 28, 20, 3, 45, 61
+        half_row \src, \dst, 44, 28, 76, 80, 128, 176, 232, 236, 200, 204, 208, 18, 22, 31, 10, 2
+        // row 2, even words, from lanes 1,0(odd) 2,1(even) 3,2(odd) 4,3(even) 0,4(even); rho by 1, 6, 25, 8, 18
+        half_row \src, \dst, 80, 12, 56, 108, 152, 160, 224, 208, 232, 216, 200, 31, 29, 19, 28, 23
+        // row 2, odd words, from lanes 1,0(even) 2,1(odd) 3,2(even) 4,3(odd) 0,4(odd); rho by 1, 6, 25, 8, 18
+        half_row \src, \dst, 84, 8, 60, 104, 156, 164, 204, 228, 212, 236, 220, 0, 29, 20, 28, 23
+        // row 3, even words, from lanes 4,0(odd) 0,1(even) 1,2(even) 2,3(odd) 3,4(even); rho by 27, 36, 10, 15, 56
+        half_row \src, \dst, 120, 36, 40, 88, 140, 184, 236, 200, 204, 228, 212, 18, 14, 27, 24, 4
+        // row 3, odd words, from lanes 4,0(even) 0,1(odd) 1,2(odd) 2,3(even) 3,4(odd); rho by 27, 36, 10, 15, 56
+        half_row \src, \dst, 124, 32, 44, 92, 136, 188, 216, 220, 224, 208, 232, 19, 14, 27, 25, 4
+        // row 4, even words, from lanes 2,0(even) 3,1(odd) 4,2(odd) 0,3(odd) 1,4(even); rho by 62, 55, 39, 41, 2
+        half_row \src, \dst, 160, 16, 68, 116, 124, 168, 208, 232, 236, 220, 204, 1, 4, 12, 11, 31
+        // row 4, odd words, from lanes 2,0(odd) 3,1(even) 4,2(even) 0,3(even) 1,4(odd); rho by 62, 55, 39, 41, 2
+        half_row \src, \dst, 164, 20, 64, 112, 120, 172, 228, 212, 216, 200, 224, 1, 5, 13, 12, 31
 .endm
 
 .global keccakf1600
@@ -216,77 +262,29 @@ round_constants:
 keccakf1600:
 
     push {r4-r11, lr} // preserve callee saved registers
-    sub sp, sp, #252 // second state buffer at sp+0, mixing terms at sp+200
-    mov r1, sp
-    adr r2, round_constants
+    sub sp, sp, #244 // second state buffer at sp+0, mixing terms at sp+200, end pointer at sp+240
+    adr r1, round_constants
+    add r2, r1, #192 // 24 rounds * 2 words * 4 bytes
     str r2, [sp, #240]
-    add r3, r2, #192 // 24 rounds * 2 words * 4 bytes
-    str r3, [sp, #244]
 
-// r0 - source state (the state pointer in the first round)
-// r1 - destination state (the stack buffer in the first round)
-// r2 - round constants pointer
-// r3-r12, lr - working regs
+// r0 - the caller's state
+// sp - the stack buffer (second state)
+// r1 - round constants pointer, stays in r1 for the whole function
+// r2-r12, lr - working regs
 
+// two rounds per iteration: round A goes from the caller's state to the buffer,
+// round B goes back. so the buffers never swap and the final state ends up in place.
 .align 2
 round_start:
-        // column parities: even parities in r3-r7, odd parities in r8-r12
-        parity_row0
-        parity_row 40, 1
-        parity_row 80
-        parity_row 120
-        parity_row 160
-        eor r12, r12, lr
+        round r0, sp
+        round sp, r0
 
-        // mixing terms of the 5 columns (x, even parity of x-1, odd parity of x+1, odd parity of x-1, even parity of x+1)
-        theta_col 0, r7, r9,  r12, r4
-        theta_col 1, r3, r10, r8,  r5
-        theta_col 2, r4, r11, r9,  r6
-        theta_col 3, r5, r12, r10, r7
-        theta_col 4, r6, r8,  r11, r3
-
-        ldr r2, [sp, #240] // round constant pointer
-
-        // now build the new state one half-row at a time, into the destination buffer.
-        // pi moves lane (x,y) to lane (y, 2x+3y), so new row Y comes from lanes (x+3Y, x), x = 0..4.
-        // a lane rotated by an odd amount swaps its even and odd words, which is why some
-        // "even" half-rows load odd words.
-        // half_row dst, 5 source offsets, 5 mixing-term offsets, 5 word rotations [, iota]
-        // row 0, even words, from lanes 0,0(even) 1,1(even) 2,2(odd) 3,3(odd) 4,4(even); rho by 0, 44, 43, 21, 14
-        half_row 0, 0, 48, 100, 148, 192, 200, 204, 228, 232, 216, 0, 10, 10, 21, 25, 1
-        // row 0, odd words, from lanes 0,0(odd) 1,1(odd) 2,2(even) 3,3(even) 4,4(odd); rho by 0, 44, 43, 21, 14
-        half_row 4, 4, 52, 96, 144, 196, 220, 224, 208, 212, 236, 0, 10, 11, 22, 25, 1
-        // row 1, even words, from lanes 3,0(even) 4,1(even) 0,2(odd) 1,3(odd) 2,4(odd); rho by 28, 20, 3, 45, 61
-        half_row 40, 24, 72, 84, 132, 180, 212, 216, 220, 224, 228, 18, 22, 30, 9, 1
-        // row 1, odd words, from lanes 3,0(odd) 4,1(odd) 0,2(even) 1,3(even) 2,4(even); rho by 28, 20, 3, 45, 61
-        half_row 44, 28, 76, 80, 128, 176, 232, 236, 200, 204, 208, 18, 22, 31, 10, 2
-        // row 2, even words, from lanes 1,0(odd) 2,1(even) 3,2(odd) 4,3(even) 0,4(even); rho by 1, 6, 25, 8, 18
-        half_row 80, 12, 56, 108, 152, 160, 224, 208, 232, 216, 200, 31, 29, 19, 28, 23
-        // row 2, odd words, from lanes 1,0(even) 2,1(odd) 3,2(even) 4,3(odd) 0,4(odd); rho by 1, 6, 25, 8, 18
-        half_row 84, 8, 60, 104, 156, 164, 204, 228, 212, 236, 220, 0, 29, 20, 28, 23
-        // row 3, even words, from lanes 4,0(odd) 0,1(even) 1,2(even) 2,3(odd) 3,4(even); rho by 27, 36, 10, 15, 56
-        half_row 120, 36, 40, 88, 140, 184, 236, 200, 204, 228, 212, 18, 14, 27, 24, 4
-        // row 3, odd words, from lanes 4,0(even) 0,1(odd) 1,2(odd) 2,3(even) 3,4(odd); rho by 27, 36, 10, 15, 56
-        half_row 124, 32, 44, 92, 136, 188, 216, 220, 224, 208, 232, 19, 14, 27, 25, 4
-        // row 4, even words, from lanes 2,0(even) 3,1(odd) 4,2(odd) 0,3(odd) 1,4(even); rho by 62, 55, 39, 41, 2
-        half_row 160, 16, 68, 116, 124, 168, 208, 232, 236, 220, 204, 1, 4, 12, 11, 31
-        // row 4, odd words, from lanes 2,0(odd) 3,1(even) 4,2(even) 0,3(even) 1,4(odd); rho by 62, 55, 39, 41, 2
-        half_row 164, 20, 64, 112, 120, 172, 228, 212, 216, 200, 224, 1, 5, 13, 12, 31
-
-        // thats the round finished
-        // and there you go we finished the round :)
-        // the destination is now the source for the next round, so we swap the two buffers
-        mov r3, r0
-        mov r0, r1
-        mov r1, r3
-        str r2, [sp, #240]
-        ldr lr, [sp, #244]
-        cmp r2, lr // did we use all the round constants?
+        ldr lr, [sp, #240]
+        cmp r1, lr // did we use all the round constants?
         bne round_start
 round_end:
 
-    // 24 rounds is an even number, so the final state is back in the original buffer
-    add sp, sp, #252 // remove the second state buffer
+    add sp, sp, #244 // remove the second state buffer
     pop {r4-r11, pc}  // recover callee saved registers and return to the C caller
 
 .size keccakf1600, .-keccakf1600
