@@ -165,6 +165,16 @@ Run once with `hal_setup(CLOCK_BENCHMARK)` (24 MHz, 0 wait states). If the
 permutation drops to roughly instruction-bound (~11-12k cycles), the finding
 holds. Official numbers stay at CLOCK_FAST.
 
+**Result:** at 0 wait states the permutation takes **12,048** cycles (SHAKE256
+194,124), against 14,263 at CLOCK_FAST. So 2,215 cycles (15.5%) are fetch
+stalls, ~92 per round. The other limit is the instructions themselves:
+502 cycles per round for 432 instructions (CPI 1.16).
+The loop sits between the two limits: ~569 cycles per round if purely
+fetch-bound (1,520 B / 2.67), 502 if not at all; measured 594. So cutting bytes
+helps until the round gets near the instruction limit, and cutting instructions
+lowers that limit. Steps 7 and 8 together do both. Fitting in the cache (step 9)
+would remove the stalls entirely: about −2,200 cycles on its own.
+
 ### Step 7: 16-bit encodings (small change, likely big)
 
 Outside an IT block, the 16-bit eor/bic/mov forms are the flag-setting ones
@@ -172,7 +182,8 @@ Outside an IT block, the 16-bit eor/bic/mov forms are the flag-setting ones
 the round's eor are already low-register and can become `eors` just by writing
 them that way (operands swapped where needed): −140 B per round. Flags don't
 matter anywhere except the loop's own cmp/bne.
-Estimate: −55 cycles per round, ~−1,300 per permutation.
+Estimate: −30 to −55 cycles per round, ~−700 to −1,300 per permutation
+(less once the round nears the instruction limit).
 
 ### Step 8: lazy rotations in a single round (fixed pattern)
 
