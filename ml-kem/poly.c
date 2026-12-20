@@ -313,14 +313,15 @@ void poly_tomont(poly *r)
 }
 
 /*************************************************
-* Name:        poly_reduce
+* Name:        poly_reduce_ref
 *
 * Description: Applies Barrett reduction to all coefficients of a polynomial
 *              for details of the Barrett reduction see comments in reduce.c
+*              C reference; the version actually used is poly_reduce() in poly_asm.S
 *
 * Arguments:   - poly *r: pointer to input/output polynomial
 **************************************************/
-void poly_reduce(poly *r)
+void poly_reduce_ref(poly *r)
 {
   unsigned int i;
   for(i=0;i<KYBER_N;i++)

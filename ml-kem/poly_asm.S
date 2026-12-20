@@ -2,6 +2,7 @@
 @
 @ void poly_add(poly *r, const poly *a, const poly *b);   r[i] = a[i] + b[i]
 @ void poly_sub(poly *r, const poly *a, const poly *b);   r[i] = a[i] - b[i]
+@ void poly_reduce(poly *r);                             r[i] = barrett_reduce(r[i])
 @
 @   - poly is { int16_t coeffs[256]; } = 512 bytes = 128 words
 @   - no modular reduction (same as the C reference in poly.c)
@@ -86,3 +87,58 @@ KYBER_NAMESPACE(poly_sub):
     
     pop     {r4-r11, pc}
     .size   KYBER_NAMESPACE(poly_sub), . - KYBER_NAMESPACE(poly_sub)
+
+@ ---------------------------------------------------------------------------
+@ void poly_reduce(poly *r)
+@
+@ Barrett reduction of all 256 coefficients, exactly like barrett_reduce() in
+@ reduce.c (same result for every int16 input):
+@     t = (v*a + 2^25) >> 26,   v = round(2^26 / q) = 20159
+@     a = a - t*q                (centered representative, |a| <= (q-1)/2)
+@ two coefficients per word: the multiplies take one halfword each
+@ (smlabb/smlatb), and ssub16 does both subtractions at once.
+@
+@   r0      : r pointer, r3: end pointer
+@   r1      : v (bottom half) and q (top half)
+@   r2      : 2^25, the rounding constant
+@   r4-r11  : 8 words (16 coefficients)
+@   r12, lr : scratch
+@ ---------------------------------------------------------------------------
+
+@ a = barrett(a) for both halfwords of a
+.macro doublebarrett a
+    smlabb  r12, \a, r1, r2         @ v*a_lo + 2^25
+    smlatb  lr,  \a, r1, r2         @ v*a_hi + 2^25
+    asr     r12, r12, #26           @ t_lo
+    asr     lr,  lr,  #26           @ t_hi
+    smulbt  r12, r12, r1            @ t_lo*q
+    smulbt  lr,  lr,  r1            @ t_hi*q
+    pkhbt   r12, r12, lr, lsl #16   @ (t_lo*q, t_hi*q)
+    ssub16  \a, \a, r12             @ a - t*q, both halves
+.endm
+
+    .align 2
+    .global KYBER_NAMESPACE(poly_reduce)
+    .type   KYBER_NAMESPACE(poly_reduce), %function
+KYBER_NAMESPACE(poly_reduce):
+    push    {r4-r11, lr}
+    movw    r1, #20159              @ v = ((1<<26) + q/2) / q
+    movt    r1, #KYBER_Q            @ q in the top half
+    mov     r2, #(1 << 25)
+    add     r3, r0, #512            @ 256 coefficients * 2 bytes
+1:
+    ldm     r0, {r4-r11}
+    doublebarrett r4
+    doublebarrett r5
+    doublebarrett r6
+    doublebarrett r7
+    doublebarrett r8
+    doublebarrett r9
+    doublebarrett r10
+    doublebarrett r11
+    stm     r0!, {r4-r11}
+    cmp     r0, r3
+    bne     1b
+
+    pop     {r4-r11, pc}
+    .size   KYBER_NAMESPACE(poly_reduce), . - KYBER_NAMESPACE(poly_reduce)
