@@ -12,189 +12,153 @@
 
 #include "shake256.h"
 
-#define NROUNDS 24
-#define ROL(a, offset) (((a) << (offset)) ^ ((a) >> (64 - (offset))))
+/*
+ * The Keccak state is kept bit-interleaved: lane i is stored as two 32-bit words,
+ * s[2i] holding its even bits and s[2i+1] its odd bits, which is the form the asm
+ * keccakf1600 works on. SHAKE256 keeps the state in this form between permutations
+ * and only converts the 17 rate lanes it absorbs or squeezes per block, instead of
+ * converting all 25 lanes in and out around every permutation.
+ *
+ * The uint64_t state[25] of the public API is the same 200 bytes, used as uint32_t[50].
+ */
 
-/*************************************************
- * Name:        load64
- *
- * Description: Load 8 bytes into uint64_t in little-endian order
- *
- * Arguments:   - const uint8_t *x: pointer to input byte array
- *
- * Returns the loaded 64-bit unsigned integer
- **************************************************/
-static uint64_t load64(const uint8_t *x) {
-    uint64_t r = 0;
-    for (size_t i = 0; i < 8; ++i) {
-        r |= (uint64_t)x[i] << 8 * i;
-    }
+#define RATE_LANES (SHAKE256_RATE / 8)
 
-    return r;
+// gather the even bits of x into the low half and the odd bits into the high half
+static inline uint32_t unzip32(uint32_t x) {
+    uint32_t t;
+    t = (x ^ (x >> 1)) & 0x22222222UL; x ^= t ^ (t << 1);
+    t = (x ^ (x >> 2)) & 0x0C0C0C0CUL; x ^= t ^ (t << 2);
+    t = (x ^ (x >> 4)) & 0x00F000F0UL; x ^= t ^ (t << 4);
+    t = (x ^ (x >> 8)) & 0x0000FF00UL; x ^= t ^ (t << 8);
+    return x;
 }
 
-/*************************************************
- * Name:        store64
- *
- * Description: Store a 64-bit integer to a byte array in little-endian order
- *
- * Arguments:   - uint8_t *x: pointer to the output byte array
- *              - uint64_t u: input 64-bit unsigned integer
- **************************************************/
-static void store64(uint8_t *x, uint64_t u) {
-    for (size_t i = 0; i < 8; ++i) {
-        x[i] = (uint8_t) (u >> 8 * i);
-    }
+// inverse of unzip32
+static inline uint32_t zip32(uint32_t x) {
+    uint32_t t;
+    t = (x ^ (x >> 8)) & 0x0000FF00UL; x ^= t ^ (t << 8);
+    t = (x ^ (x >> 4)) & 0x00F000F0UL; x ^= t ^ (t << 4);
+    t = (x ^ (x >> 2)) & 0x0C0C0C0CUL; x ^= t ^ (t << 2);
+    t = (x ^ (x >> 1)) & 0x22222222UL; x ^= t ^ (t << 1);
+    return x;
 }
 
-static void to_bit_interleaved(uint64_t *state, uint32_t *interleaved_state) {
-    uint32_t lo, hi, temp;
-
-    for (int i = 0; i < 25; i++) {
-        uint64_t lane = state[i];
-
-        // Interleave low 32 bits of lane
-        lo = (uint32_t)lane;
-        temp = (lo ^ (lo >> 1)) & 0x22222222UL;
-        lo = lo ^ temp ^ (temp << 1);
-        temp = (lo ^ (lo >> 2)) & 0x0C0C0C0CUL;
-        lo = lo ^ temp ^ (temp << 2);
-        temp = (lo ^ (lo >> 4)) & 0x00F000F0UL;
-        lo = lo ^ temp ^ (temp << 4);
-        temp = (lo ^ (lo >> 8)) & 0x0000FF00UL;
-        lo = lo ^ temp ^ (temp << 8);
-
-        // Interleave high 32 bits of lane
-        hi = (uint32_t)(lane >> 32);
-        temp = (hi ^ (hi >> 1)) & 0x22222222UL;
-        hi = hi ^ temp ^ (temp << 1);
-        temp = (hi ^ (hi >> 2)) & 0x0C0C0C0CUL;
-        hi = hi ^ temp ^ (temp << 2);
-        temp = (hi ^ (hi >> 4)) & 0x00F000F0UL;
-        hi = hi ^ temp ^ (temp << 4);
-        temp = (hi ^ (hi >> 8)) & 0x0000FF00UL;
-        hi = hi ^ temp ^ (temp << 8);
-
-        interleaved_state[2 * i] = (lo & 0x0000FFFF) | (hi << 16);
-        interleaved_state[2 * i + 1] = (lo >> 16) | (hi & 0xFFFF0000);
-    }
+// 64-bit lane (lo, hi) -> interleaved words (even, odd)
+static inline void interleave(uint32_t lo, uint32_t hi, uint32_t *even, uint32_t *odd) {
+    lo = unzip32(lo);
+    hi = unzip32(hi);
+    *even = (lo & 0x0000FFFFUL) | (hi << 16);
+    *odd  = (lo >> 16) | (hi & 0xFFFF0000UL);
 }
 
-static void from_bit_interleaved(uint32_t *interleaved_state, uint64_t *state) {
-    for (int i = 0; i < 25; i++) {
-        uint32_t e = interleaved_state[2*i];
-        uint32_t o = interleaved_state[2*i+1];
-        
-	uint32_t hi = (e >> 16) | (o & 0xFFFF0000);
-	uint32_t lo = (e & 0x0000FFFF) | (o << 16);
-	
+// interleaved words (even, odd) -> 64-bit lane (lo, hi)
+static inline void deinterleave(uint32_t even, uint32_t odd, uint32_t *lo, uint32_t *hi) {
+    *lo = zip32((even & 0x0000FFFFUL) | (odd << 16));
+    *hi = zip32((even >> 16) | (odd & 0xFFFF0000UL));
+}
 
-        // recover low 32 bits
-        uint32_t temp = (lo ^ (lo >> 8)) & 0x0000FF00UL;
-        lo = lo ^ temp ^ (temp << 8);
-        temp = (lo ^ (lo >> 4)) & 0x00F000F0UL;
-        lo = lo ^ temp ^ (temp << 4);
-        temp = (lo ^ (lo >> 2)) & 0x0C0C0C0CUL;
-        lo = lo ^ temp ^ (temp << 2);
-        temp = (lo ^ (lo >> 1)) & 0x22222222UL;
-        lo = lo ^ temp ^ (temp << 1);
+// xor 8 little-endian input bytes into interleaved lane i
+static inline void xor_lane(uint32_t *s, size_t i, const uint8_t *in) {
+    uint32_t lo, hi, even, odd;
+    memcpy(&lo, in, 4);
+    memcpy(&hi, in + 4, 4);
+    interleave(lo, hi, &even, &odd);
+    s[2 * i] ^= even;
+    s[2 * i + 1] ^= odd;
+}
 
-        // recover high 32 bits
-        temp = (hi ^ (hi >> 8)) & 0x0000FF00UL;
-        hi = hi ^ temp ^ (temp << 8);
-        temp = (hi ^ (hi >> 4)) & 0x00F000F0UL;
-        hi = hi ^ temp ^ (temp << 4);
-        temp = (hi ^ (hi >> 2)) & 0x0C0C0C0CUL;
-        hi = hi ^ temp ^ (temp << 2);
-        temp = (hi ^ (hi >> 1)) & 0x22222222UL;
-        hi = hi ^ temp ^ (temp << 1);
-
-        state[i] = ((uint64_t)hi << 32) | lo;
-    }
+// write interleaved lane i as 8 little-endian bytes
+static inline void store_lane(uint8_t *out, const uint32_t *s, size_t i) {
+    uint32_t lo, hi;
+    deinterleave(s[2 * i], s[2 * i + 1], &lo, &hi);
+    memcpy(out, &lo, 4);
+    memcpy(out + 4, &hi, 4);
 }
 
 /*************************************************
  * Name:        KeccakF1600_StatePermute
  *
- * Description: The Keccak F1600 Permutation
+ * Description: The Keccak F1600 Permutation on a normal (non-interleaved) state.
+ *              Converts in place, runs the asm permutation, converts back.
+ *              SHAKE256 itself does not use this; it is kept for the benchmark.
  *
  * Arguments:   - uint64_t *state: pointer to input/output Keccak state
  **************************************************/
 void KeccakF1600_StatePermute(uint64_t *state) {
-    uint32_t interleaved_state[50];
+    uint32_t *s = (uint32_t *)state;   // little-endian: s[2i] = low half of lane i
 
-    to_bit_interleaved(state, interleaved_state);
-    keccakf1600(interleaved_state);
-    from_bit_interleaved(interleaved_state, state);
+    for (int i = 0; i < 25; i++) {
+        interleave(s[2 * i], s[2 * i + 1], &s[2 * i], &s[2 * i + 1]);
+    }
+    keccakf1600(s);
+    for (int i = 0; i < 25; i++) {
+        deinterleave(s[2 * i], s[2 * i + 1], &s[2 * i], &s[2 * i + 1]);
+    }
 }
 
 /*************************************************
  * Name:        keccak_absorb
  *
- * Description: Absorb step of Keccak;
+ * Description: Absorb step of Keccak for rate SHAKE256_RATE;
  *              non-incremental, starts by zeroeing the state.
+ *              The state is left interleaved, with the padded last block
+ *              absorbed but not yet permuted.
  *
- * Arguments:   - uint64_t *s: pointer to (uninitialized) output Keccak state
- *              - uint32_t r: rate in bytes (e.g., 168 for SHAKE128)
+ * Arguments:   - uint32_t *s: pointer to (uninitialized) interleaved state
  *              - const uint8_t *m: pointer to input to be absorbed into s
  *              - size_t mlen: length of input in bytes
  *              - uint8_t p: domain-separation byte for different
  *                                 Keccak-derived functions
  **************************************************/
-static void keccak_absorb(uint64_t *s, uint32_t r, const uint8_t *m,
-                          size_t mlen, uint8_t p) {
+static void keccak_absorb(uint32_t *s, const uint8_t *m, size_t mlen, uint8_t p) {
     size_t i;
-    uint8_t t[200];
+    uint8_t t[8] = {0};
 
-    /* Zero state */
-    for (i = 0; i < 25; ++i) {
+    for (i = 0; i < 50; ++i) {
         s[i] = 0;
     }
 
-    while (mlen >= r) {
-        for (i = 0; i < r / 8; ++i) {
-            s[i] ^= load64(m + 8 * i);
+    while (mlen >= SHAKE256_RATE) {
+        for (i = 0; i < RATE_LANES; ++i) {
+            xor_lane(s, i, m + 8 * i);
         }
-
-        KeccakF1600_StatePermute(s);
-        mlen -= r;
-        m += r;
+        keccakf1600(s);
+        mlen -= SHAKE256_RATE;
+        m += SHAKE256_RATE;
     }
 
-    for (i = 0; i < r; ++i) {
-        t[i] = 0;
+    // last block: whole lanes, then the partial lane with the domain byte
+    for (i = 0; i < mlen / 8; ++i) {
+        xor_lane(s, i, m + 8 * i);
     }
-    for (i = 0; i < mlen; ++i) {
-        t[i] = m[i];
-    }
-    t[i] = p;
-    t[r - 1] |= 128;
-    for (i = 0; i < r / 8; ++i) {
-        s[i] ^= load64(t + 8 * i);
-    }
+    memcpy(t, m + 8 * i, mlen % 8);
+    t[mlen % 8] = p;
+    xor_lane(s, i, t);
+
+    // final padding bit: bit 63 of the last rate lane, an odd bit -> top bit of its odd word
+    s[2 * (RATE_LANES - 1) + 1] ^= 0x80000000UL;
 }
 
 /*************************************************
  * Name:        keccak_squeezeblocks
  *
- * Description: Squeeze step of Keccak. Squeezes full blocks of r bytes each.
- *              Modifies the state. Can be called multiple times to keep
- *              squeezing, i.e., is incremental.
+ * Description: Squeeze step of Keccak. Squeezes full blocks of SHAKE256_RATE
+ *              bytes each. Modifies the state. Can be called multiple times
+ *              to keep squeezing, i.e., is incremental.
  *
  * Arguments:   - uint8_t *h: pointer to output blocks
  *              - size_t nblocks: number of blocks to be
  *                                                squeezed (written to h)
- *              - uint64_t *s: pointer to input/output Keccak state
- *              - uint32_t r: rate in bytes (e.g., 168 for SHAKE128)
+ *              - uint32_t *s: pointer to input/output interleaved state
  **************************************************/
-static void keccak_squeezeblocks(uint8_t *h, size_t nblocks,
-                                 uint64_t *s, uint32_t r) {
+static void keccak_squeezeblocks(uint8_t *h, size_t nblocks, uint32_t *s) {
     while (nblocks > 0) {
-        KeccakF1600_StatePermute(s);
-        for (size_t i = 0; i < (r >> 3); i++) {
-            store64(h + 8 * i, s[i]);
+        keccakf1600(s);
+        for (size_t i = 0; i < RATE_LANES; i++) {
+            store_lane(h + 8 * i, s, i);
         }
-        h += r;
+        h += SHAKE256_RATE;
         nblocks--;
     }
 }
@@ -212,7 +176,7 @@ static void keccak_squeezeblocks(uint8_t *h, size_t nblocks,
  *              - size_t inlen: length of input in bytes
  **************************************************/
 void shake256_absorb(uint64_t state[25], const uint8_t *input, size_t inlen) {
-    keccak_absorb(state, SHAKE256_RATE, input, inlen, 0x1F);
+    keccak_absorb((uint32_t *)state, input, inlen, 0x1F);
 }
 
 /*************************************************
@@ -228,7 +192,7 @@ void shake256_absorb(uint64_t state[25], const uint8_t *input, size_t inlen) {
  *              - uint64_t *state: pointer to input/output Keccak state
  **************************************************/
 void shake256_squeezeblocks(uint8_t *output, size_t nblocks, uint64_t state[25]) {
-    keccak_squeezeblocks(output, nblocks, state, SHAKE256_RATE);
+    keccak_squeezeblocks(output, nblocks, (uint32_t *)state);
 }
 
 /*************************************************
