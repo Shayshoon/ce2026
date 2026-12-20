@@ -133,6 +133,24 @@ static void run_speed(void)
 #endif
   hal_send_str(outstr);
 
+  // Benchmark the bare asm permutation on an already interleaved state.
+  // The difference to the line above is the C conversion cost.
+  uint32_t istate[50];
+  for(i = 0; i < 50; i++) {
+    istate[i] = i;
+  }
+  oldcount = hal_get_time();
+  keccakf1600(istate);
+  newcount = hal_get_time();
+  hal_send_str("cycles for keccakf1600 (asm only): ");
+#ifdef MPS2_AN386
+  (void)oldcount; (void)newcount;
+  sprintf(outstr, "[cycle counts not meaningful in qemu emulation]\n");
+#else
+  sprintf(outstr, "%llu\n", newcount-oldcount);
+#endif
+  hal_send_str(outstr);
+
   hal_send_str("Benchmarks completed!\n");
 }
 
