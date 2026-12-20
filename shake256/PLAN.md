@@ -175,17 +175,18 @@ helps until the round gets near the instruction limit, and cutting instructions
 lowers that limit. Steps 7 and 8 together do both. Fitting in the cache (step 9)
 would remove the stalls entirely: about −2,200 cycles on its own.
 
-### Step 7: 16-bit encodings (small change, likely big)
+### From here on: 24 MHz (CLOCK_BENCHMARK), like ml-kem
 
-Outside an IT block, the 16-bit eor/bic/mov forms are the flag-setting ones
-(`eors rd, rm`, `bics rd, rm`), and they need rd == rn and low registers. 70 of
-the round's eor are already low-register and can become `eors` just by writing
-them that way (operands swapped where needed): −140 B per round. Flags don't
-matter anywhere except the loop's own cmp/bne.
-Estimate: −30 to −55 cycles per round, ~−700 to −1,300 per permutation
-(less once the round nears the instruction limit).
+Since 9a8eaa2 the benchmark runs at 24 MHz, so there are no flash wait states.
+Current version: **12,048** cycles (asm only), SHAKE256 **194,124**, code 2,080 B.
+The C reference and XKCP were measured at 168 MHz only, so they are not
+directly comparable any more (not re-measured).
 
-### Step 8: lazy rotations in a single round (fixed pattern)
+Without wait states, fetch no longer costs anything, so what counts is
+instructions and their cycles again (432 per round, 502 cycles per round).
+That changes the order of the steps:
+
+### Step 8 first: lazy rotations in a single round (fixed pattern)
 
 With one round body, the pending rotations must be the same pattern every round.
 That works if the mixing terms D are brought to frame 0 (true values) in theta:
@@ -200,27 +201,26 @@ at most 10 ror per round, fewer where a frame is already 0. Then:
 - entering the pattern: the parity pass before the loop already loads every
   word: add a ror and a str back. Leaving: one pass after the loop (ldr, ror, str)
 
-Removes 47 ror and adds <=10: about −148 B and −37 instructions per round,
-minus ~250 cycles for the two passes. Estimate ~−1,100 cycles per permutation.
+Removes 47 ror and adds <=10: −37 instructions per round, ~−890 cycles, minus
+~250 for the two passes. Estimate ~−650 cycles per permutation.
 Check every amount with a Python model first (bring back lazy_rot.py, adapted).
 
-### Step 9: get the loop under 1 KB (stretch)
+### Then: fewer cycles per round
 
-After steps 7 and 8 the loop is ~1,230 B. Under ~1 KB it would run from the
-instruction cache after the first round, at 0 wait states, which would be a
-large jump. Candidates: register assignment so more chi and parity ops are
-low-register (the accumulators r8-r12 force 32-bit eor), ldr/str offsets
-<= 124 for 16-bit encodings (a second base pointer for rows 3-4), and the loop
-bookkeeping (round constant pointer reloaded and stored twice per round, end
-pointer load, 3 movs). Measure bytes with objdump at every change.
+- loop bookkeeping: the round constant pointer is loaded and stored twice per
+  round, plus the end pointer load, cmp and 3 movs (~12 cycles per round)
+- load pipelining: in load_theta, ldr and eor alternate in places, so some
+  loads can't issue back to back
+- step 7 (16-bit encodings) and step 9 (fit in the 1 KB cache) mattered only
+  because of wait states; at 24 MHz they're worth little. Dropped.
 
 ### Step 10: the C side
 
-SHAKE256 spends 227,495 − 15 × 14,263 ≈ 13.5k cycles outside the permutation
-(6%), mostly the 17 lane conversions per block. Asm versions of xor_lane and
+SHAKE256 spends 194,124 − 15 × 12,048 ≈ 13.4k cycles outside the permutation
+(7%), mostly the 17 lane conversions per block. Asm versions of xor_lane and
 store_lane, or tighter C. Estimate −4 to −6k cycles per SHAKE256 call.
 
-Order: 6 → 7 → 8 → 9 → 10. Each step: QEMU test vector, board run, results file.
+Order: 8 → loop bookkeeping and load pipelining → 10. Each step: QEMU test vector, board run, results file.
 
 ## After this
 
