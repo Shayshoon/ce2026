@@ -186,7 +186,11 @@ Without wait states, fetch no longer costs anything, so what counts is
 instructions and their cycles again (432 per round, 502 cycles per round).
 That changes the order of the steps:
 
-### Step 8 first: lazy rotations in a single round (fixed pattern)
+### Step 8 first: lazy rotations in a single round (fixed pattern) — done, c58bc15
+
+**Result (24 MHz):** asm 12,048 → **11,477** cycles (−4.7%), SHAKE256 194,124 → **185,559**,
+code 2,080 → 2,680 B. 393 instructions per round instead of 432; 8 mixing terms need
+a ror. Close to the estimate (~11,400).
 
 With one round body, the pending rotations must be the same pattern every round.
 That works if the mixing terms D are brought to frame 0 (true values) in theta:
