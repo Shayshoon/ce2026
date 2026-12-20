@@ -24,4 +24,7 @@ make flash-stm32 PLATFORM=stm32
 # Reset the board again a second after picocom opens, so the whole run is shown.
 (sleep 1; st-flash reset > /dev/null 2>&1) &
 
-sudo picocom -b 115200 --imap lfcrlf "$PORT"
+sudo picocom -b 115200 --imap lfcrlf "$PORT" || true
+
+# code size, after picocom is closed
+make size PLATFORM=stm32
