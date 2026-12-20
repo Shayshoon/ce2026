@@ -3,20 +3,75 @@
 Everything needed to write the Overleaf report: setup, what was optimized and how,
 benchmarks, challenges and interpretations. All numbers are board measurements
 (STM32F407 Discovery, Cortex-M4), in clock cycles, from the files in
-`shake256/results/` and `ml-kem/results/` (named by commit hash).
+`shake256/results/` and `ml-kem/results/` (named by commit hash). † = measured at
+168 MHz, not comparable with 24 MHz numbers (see section 0).
 
-> **Before writing — one gap in the SHAKE256 numbers.**
-> The benchmark clock is 24 MHz (`CLOCK_BENCHMARK`, no flash wait states). For
-> SHAKE256 the measurements before commit `9a8eaa2` were taken with a faster clock
-> (168 MHz) that adds flash wait states. Those numbers are **not** 24 MHz numbers
-> and are higher than 24 MHz would give. That affects: the SHAKE256 C reference,
-> XKCP, and steps 0–5 of part A (marked † below).
-> For a report that is consistently 24 MHz, those commits need one board run each
-> with `hal_setup(CLOCK_BENCHMARK)` in test.c: 92ff640 (C reference), b80b98d,
-> ead91ec, 93084fd, 54fe4b2, bec4ff6, b519024, 645bfbb, and the XKCP build.
-> Until then, use † numbers only as relative improvements between steps
-> (the percentages below), never next to 24 MHz numbers.
-> All ML-KEM numbers are 24 MHz.
+## 0. For the session writing the report (read first)
+
+**Task:** write the course's final project report in **Overleaf (LaTeX)** from this
+file. The user does not want slides; an older slides deck exists but is abandoned,
+ignore it. This file is the single source; the details behind it are in the repo
+(paths below). Course: NTU Cryptographic Engineering 2026 (see `README.md`); the
+assignment text with requirements, grading and hints is `instructions.md`
+(repo root), summarized in 2.1 and 3.1.
+
+**Decisions the user made (do not re-open):**
+
+- **Clock.** The user wants the report written as if everything ran at **24 MHz**
+  (`CLOCK_BENCHMARK`, no flash wait states). All ML-KEM numbers and all SHAKE256
+  numbers from commit `9a8eaa2` on *are* 24 MHz.
+  *Exception the writer must handle honestly:* SHAKE256 results before `9a8eaa2`
+  (the C reference 92ff640, XKCP, the user's first version b80b98d, and steps 0–5:
+  ead91ec, 93084fd, 54fe4b2, bec4ff6, b519024, 645bfbb) were measured at **168 MHz**
+  with 5 flash wait states, which inflates cycle counts. They are marked **†** in
+  this file. The user decided **not** to re-measure them. So: present † steps as
+  relative improvements (percentages), and when quoting the C reference or XKCP,
+  state the clock they were measured at. Never put a † number next to a 24 MHz
+  number as if comparable. Do not mention or explain the clock switch otherwise.
+- **Code size and the "no round unrolling" rule** are hard constraints; the final
+  SHAKE256 uses one round per loop iteration.
+- **Not doing** (closed): re-measuring old commits, further SHAKE256 or ML-KEM
+  optimization, compression in asm.
+
+**Who wrote what** (from `track.txt`; the report may need to state this):
+
+- *SHAKE256:* `0845b41`–`b80b98d` written by the user by hand (first working
+  Keccak asm, slower than C). `5fbbaef`/`bb85a04` (bit-interleaved rewrite) and
+  everything from `ead91ec` on (steps 0–8b, `lazy_rot.py`) were done with Claude
+  (AI assistant), with the user directing and running all board measurements.
+- *ML-KEM:* `43bdf61` and the `improve-b` branch (hand-written NTT, its iterations
+  `181ed81`, `1d3642d`, `9f3de49`, `fff9c66`, using the XKCP Keccak) by the user.
+  `288ec46` (packed 116 B NTT), `f79978b` (poly_add), `488944c` (poly_sub), and
+  `0b0a4cf`, `f3f5018`, `868e2d5` (poly_reduce, basemul_acc, invntt) with Claude.
+- *Third-party code:* `ml-kem/keccakf1600.S` is the XKCP ARMv7-M Keccak (Keccak
+  Team: Bertoni, Daemen, Peeters, Van Assche, Van Keer; additional optimizations
+  by Alexandre Adomnicai), public domain (CC0). The C framework and reference
+  code are from the course repo (pqm4 / PQClean-style Kyber reference).
+
+**Repo map** (`/home/shay/ce2026`, git, branch `main`):
+
+| path | what |
+|---|---|
+| `instructions.md` | assignment: requirements, grading, hints (both parts) |
+| `shake256/keccakf1600.S` | final SHAKE256 permutation (1,924 B) |
+| `shake256/shake256.c`, `shake256.h` | SHAKE256 in C, keeps the interleaved + rotated state |
+| `shake256/keccak_pattern.h` | the 50 pending rotations (generated) |
+| `shake256/lazy_rot.py` | model + generator for the round macros; checks against reference Keccak |
+| `shake256/PLAN.md` | step-by-step optimization log for part A |
+| `shake256/results/<hash>.txt` | board output per commit (`sota.txt` = XKCP, `92ff640.txt` = C reference) |
+| `ml-kem/ntt.S` | NTT (116 B) |
+| `ml-kem/invntt.S` | inverse NTT |
+| `ml-kem/poly_asm.S` | poly_add, poly_sub, poly_reduce, polyvec_basemul_acc_montgomery |
+| `ml-kem/keccakf1600.S` | XKCP Keccak (third party) |
+| `ml-kem/*.c` `*_ref` | the C reference versions kept for comparison (ntt_ref, invntt_ref, ...) |
+| `ml-kem/test.c` | test vectors, benchmarks, `run_profile()` |
+| `ml-kem/PLAN.md` | optimization log for part B |
+| `ml-kem/results/<hash>.txt` | board output per commit, each with the full profile |
+| `board.sh` | clean, build, flash, serial console, `make size` |
+| `track.txt` | commit history with authorship notes |
+
+Every number in this file comes from a `results/<hash>.txt`; quote the hash if a
+number needs a source. Section 6 has the code to quote in listings.
 
 ---
 
@@ -67,9 +122,11 @@ benchmarks, challenges and interpretations. All numbers are board measurements
 
 - One round per loop iteration, 24 iterations: meets the "no round unrolling" rule.
 - 1,924 B is 47% of the 4,096 B limit.
-- C reference and XKCP comparison: see the gap note at the top (needs the 24 MHz
-  runs). At the faster clock, the C reference took 19,737 (permutation) and
-  302,540 (SHAKE256) †; even across that gap, the asm permutation is clearly faster.
+- C reference and XKCP were only measured at 168 MHz (see section 0):
+  C reference 19,737 (permutation) and 302,540 (SHAKE256) †; XKCP 13,847 and
+  220,618 † (8,096 B, stack 296 B). Wait states only add cycles, so the 24 MHz
+  values would be lower; even so, 11,091 is far below the C reference's 19,737.
+  State the clock when quoting these.
 
 ### 2.3 History
 
@@ -101,8 +158,7 @@ Optimization steps (asm-only = bare `keccakf1600` on an interleaved state):
 | (reverted) | load pipelining attempt | 11,645 (+1.5%) | 188,078 | 2,692 B | |
 | **d43c351** | **8b: state kept in rotated form** | **11,091** (−3.4%) | **182,487** | **1,924 B** | 720 B |
 
-From the start of the optimization phase (same code at 24 MHz would be needed for
-an exact total; see gap note): from 645bfbb/9a8eaa2 on, all 24 MHz:
+From 645bfbb/9a8eaa2 on (same code, first 24 MHz measurement), all 24 MHz:
 permutation 12,048 → 11,091 (−7.9%), SHAKE256 194,124 → 182,487 (−6.0%).
 
 ### 2.4 The optimizations in detail
@@ -473,3 +529,361 @@ b' = ζ(b − a)·2⁻¹⁶.
 Useful figures: SHAKE256 step chart (24 MHz part), ML-KEM operation totals per commit
 (bar chart), stacked profile bars before/after (bb85a04, 488944c, 868e2d5), the
 asm-vs-C table, a diagram of one bit-interleaved lane, the packed butterfly.
+
+---
+
+## 6. Code for listings (exact excerpts from the committed files)
+
+### 6.1 SHAKE256 (`shake256/keccakf1600.S`)
+
+Shift helper: a rotation of 0 can't be encoded as a shifted operand, so the macros
+emit the plain instruction then.
+
+```asm
+.macro eor_sh d, a, b, k
+    .if \k != 0
+        eor \d, \a, \b, ror #\k
+    .else
+        eor \d, \a, \b
+    .endif
+.endm
+```
+
+Theta for one half row: 5 state words and 5 mixing terms; each word's pending
+rotation is taken for free in the eor's shifted operand.
+
+```asm
+.macro load_theta src, l0, l1, l2, l3, l4, d0, d1, d2, d3, d4, k0, k1, k2, k3, k4
+        ldr r3, [\src, #\l0]
+        ldr r4, [\src, #\l1]
+        ldr r5, [\src, #\l2]
+        ldr r6, [\src, #\l3]
+        ldr r7, [\src, #\l4]
+        ldr r2, [sp, #\d0]
+        ldr lr, [sp, #\d1]
+        eor_sh r3, r2, r3, \k0
+        eor_sh r4, lr, r4, \k1
+        ldr r2, [sp, #\d2]
+        ldr lr, [sp, #\d3]
+        eor_sh r5, r2, r5, \k2
+        eor_sh r6, lr, r6, \k3
+        ldr r2, [sp, #\d4]
+        eor_sh r7, r2, r7, \k4
+.endm
+```
+
+Chi + iota + store + parity accumulation for one output word (bic = and-not; the
+rho rotations are folded into the shifts `sa`, `sb`; the parity is accumulated with
+the frame shift `p`):
+
+```asm
+.macro chi_acc acc, a, b, c, sa, sb, dstreg, dst, p, init, iota=0
+    .if \init
+        bic_sh \acc, \c, \b, \sb
+        eor_sh \acc, \acc, \a, \sa
+      .if \iota
+        eor \acc, \acc, lr
+      .endif
+        str \acc, [\dstreg, #\dst]
+    .else
+        bic_sh r2, \c, \b, \sb
+        eor_sh r2, r2, \a, \sa
+      .if \iota
+        eor r2, r2, lr
+      .endif
+        str r2, [\dstreg, #\dst]
+        eor_sh \acc, \acc, r2, \p
+    .endif
+.endm
+```
+
+One half row (arguments: destination offset, 5 source offsets, 5 mixing-term
+offsets, 5 pending rotations, 5 rho amounts, 5 parity shifts, init, iota):
+
+```asm
+.macro half_row_lazy dst, l0, l1, l2, l3, l4, d0, d1, d2, d3, d4, k0, k1, k2, k3, k4, rot0, rot1, rot2, rot3, rot4, p0, p1, p2, p3, p4, init, iota
+        load_theta r0, \l0, \l1, \l2, \l3, \l4, \d0, \d1, \d2, \d3, \d4, \k0, \k1, \k2, \k3, \k4
+    .if \iota
+        ldr r2, [sp, #260]      // round constant pointer (pre-rotated constants)
+        ldr lr, [r2], #4
+        str r2, [sp, #260]
+    .endif
+        chi_acc r8,  r3, r4, r5, (\rot0-\rot2)&31, (\rot1-\rot2)&31, r1, \dst+0,  \p0, \init, \iota
+        chi_acc r9,  r4, r5, r6, (\rot1-\rot3)&31, (\rot2-\rot3)&31, r1, \dst+8,  \p1, \init
+        chi_acc r10, r5, r6, r7, (\rot2-\rot4)&31, (\rot3-\rot4)&31, r1, \dst+16, \p2, \init
+        chi_acc r11, r6, r7, r3, (\rot3-\rot0)&31, (\rot4-\rot0)&31, r1, \dst+24, \p3, \init
+        chi_acc r12, r7, r3, r4, (\rot4-\rot1)&31, (\rot0-\rot1)&31, r1, \dst+32, \p4, \init
+.endm
+```
+
+A generated call (first half row of a round), from the block `lazy_rot.py --write` produces:
+
+```asm
+        // row 0, even words, from lanes 0,0(even) 1,1(even) 2,2(odd) 3,3(odd) 4,4(even); rho by 0, 44, 43, 21, 14
+        half_row_lazy 0, 0, 48, 100, 148, 192, 200, 204, 228, 232, 216, 10, 9, 23, 19, 4, 0, 10, 10, 21, 25, 0, 0, 0, 0, 0, 1, 1
+```
+
+The loop: one round per iteration, buffers swap each round (ping-pong):
+
+```asm
+round_start:
+        round
+
+        ldr r2, [sp, #260]
+        ldr r3, [sp, #264]
+        cmp r2, r3 // did we use all the round constants?
+        mov r4, r0 // swap the buffers (mov leaves the flags alone)
+        mov r0, r1
+        mov r1, r4
+        bne round_start
+round_end:
+```
+
+The pending-rotation pattern (`shake256/keccak_pattern.h`, generated): word w of the
+state is stored rotated left by `keccak_rot[w]`:
+
+```c
+static const uint8_t keccak_rot[50] = {
+    10, 11, 21, 22, 25, 25,  0,  0, 10, 10,
+    30, 31,  9, 10,  1,  2, 18, 18, 22, 22,
+    19, 20, 28, 28, 23, 23, 31,  0, 29, 29,
+    27, 27, 24, 25,  4,  4, 18, 19, 14, 14,
+    12, 13, 11, 12, 31, 31,  1,  1,  4,  5
+};
+```
+
+SHAKE256 absorbs a lane by interleaving it and rotating it into the pattern
+(`shake256/shake256.c`):
+
+```c
+// xor 8 little-endian input bytes into lane i (interleaved, rotated into the pattern)
+static inline void xor_lane(uint32_t *s, size_t i, const uint8_t *in) {
+    uint32_t lo, hi, even, odd;
+    memcpy(&lo, in, 4);
+    memcpy(&hi, in + 4, 4);
+    interleave(lo, hi, &even, &odd);
+    s[2 * i] ^= rol32(even, keccak_rot[2 * i]);
+    s[2 * i + 1] ^= rol32(odd, keccak_rot[2 * i + 1]);
+}
+```
+
+### 6.2 ML-KEM NTT (`ml-kem/ntt.S`, 116 B)
+
+```asm
+.macro montgomery_mul res, a, b, qq, tmp, op=smulbb
+    \op    \res, \a, \b             @ t = a * b                      (32-bit)
+    smultb \tmp, \qq, \res          @ m = QINV * t   (low 16 bits used)
+    smlabb \res, \tmp, \qq, \res    @ res = m*Q + t  -> low 16 bits are 0
+.endm
+```
+
+```asm
+.macro butterfly A, B, zeta, t0, t1, tmp, qq
+    montgomery_mul \t0, \zeta, \B, \qq, \tmp          @ t0.top = zeta*b0
+    montgomery_mul \t1, \zeta, \B, \qq, \tmp, smulbt  @ t1.top = zeta*b1
+    pkhtb   \t0, \t1, \t0, asr #16                    @ t0 = (t0.top, t1.top) packed
+    ssub16  \B, \A, \t0                               @ B = (a0-t0, a1-t1)
+    sadd16  \A, \A, \t0                               @ A = (a0+t0, a1+t1)
+.endm
+```
+
+One generic loop for all 7 layers (r2 = len in bytes, halved per layer):
+
+```asm
+ntt_layer:                          @ for len = 128 .. 2
+    mov     r3, r0                  @ start = 0
+
+ntt_block:                          @ for start = 0; start < 256; start += 2*len
+    ldrsh   r5, [r1], #2            @ zeta = zetas[k++]
+    add     r11, r3, r2             @ block's first half ends at start + len
+    mov     lr, r3                  @ j = start
+
+ntt_inner:                          @ for j = start; j < start + len; j += 2
+    ldr     r6, [lr]                @ A = (r[j], r[j+1])
+    ldr     r7, [lr, r2]            @ B = (r[j+len], r[j+len+1])
+    butterfly r6, r7, r5, r8, r9, r10, r12
+    str     r7, [lr, r2]
+    str     r6, [lr], #4            @ j += 2
+    cmp     lr, r11
+    bne     ntt_inner
+
+    add     r3, r3, r2, lsl #1      @ start += 2*len
+    cmp     r3, r4
+    bne     ntt_block
+
+    lsr     r2, r2, #1              @ len >>= 1
+    cmp     r2, #2                  @ stop after len = 2 (4 bytes)
+    bne     ntt_layer
+```
+
+### 6.3 poly_reduce (`ml-kem/poly_asm.S`)
+
+```asm
+.macro doublebarrett a
+    smlabb  r12, \a, r1, r2         @ v*a_lo + 2^25
+    smlatb  lr,  \a, r1, r2         @ v*a_hi + 2^25
+    asr     r12, r12, #26           @ t_lo
+    asr     lr,  lr,  #26           @ t_hi
+    smulbt  r12, r12, r1            @ t_lo*q
+    smulbt  lr,  lr,  r1            @ t_hi*q
+    pkhbt   r12, r12, lr, lsl #16   @ (t_lo*q, t_hi*q)
+    ssub16  \a, \a, r12             @ a - t*q, both halves
+.endm
+```
+
+### 6.4 polyvec_basemul_acc_montgomery (`ml-kem/poly_asm.S`)
+
+```asm
+.macro montgomery x
+    smulbb  lr, \x, r4
+    smlabt  \x, lr, r4, \x
+.endm
+```
+
+```asm
+.macro basemul_term off, zh, first, post=0
+  .if \post
+    ldr     r10, [r1], #4
+    ldr     r11, [r2], #4
+  .else
+    ldr     r10, [r1, #\off]
+    ldr     r11, [r2, #\off]
+  .endif
+    smult\zh r12, r11, r7             @ b1 * (+-zeta)
+    montgomery r12                    @ top half: b1' = fqmul(b1, +-zeta)
+    pkhbt   r12, r11, r12             @ (b0, b1')
+  .if \first
+    smuad   r8, r10, r12              @ a0*b0 + a1*b1'
+    smuadx  r9, r10, r11              @ a0*b1 + a1*b0
+  .else
+    smlad   r8, r10, r12, r8
+    smladx  r9, r10, r11, r9
+  .endif
+.endm
+```
+
+```asm
+.macro basemul_pair zh
+    .set k, 1
+    .rept KYBER_K - 1
+    basemul_term k * KYBER_N * 2, \zh, (k == 1)   @ poly k is 512 bytes further
+    .set k, k + 1
+    .endr
+    basemul_term 0, \zh, 0, 1        @ k = 0 last: advances the pointers
+    montgomery r8
+    montgomery r9
+    pkhtb   r8, r9, r8, asr #16       @ (r0, r1)
+    barrett2 r8, r10, r11
+    str     r8, [r0], #4
+.endm
+```
+
+```asm
+KYBER_NAMESPACE(polyvec_basemul_acc_montgomery):
+    push    {r4-r11, lr}
+    add     r12, r0, #512             @ end of r
+    push    {r12}
+    adr     r3, basemul_zetas
+    movw    r4, #3327                 @ QINV' = -QINV
+    movt    r4, #KYBER_Q
+    movw    r5, #20159                @ Barrett v
+    movt    r5, #KYBER_Q
+    mov     r6, #(1 << 25)
+1:
+    ldr     r7, [r3], #4              @ (zeta, -zeta)
+    basemul_pair b                    @ r[4i], r[4i+1] with zeta
+    basemul_pair t                    @ r[4i+2], r[4i+3] with -zeta
+    ldr     r12, [sp]
+    cmp     r0, r12
+    bne     1b
+```
+
+### 6.5 invntt (`ml-kem/invntt.S`)
+
+```asm
+.macro gs_butterfly
+    ssub16  r8, r7, r6                          @ d = b - a
+    sadd16  r6, r6, r7                          @ a + b
+    montgomery_mul r9, r5, r8, r10              @ r9.top = zeta*d0
+    montgomery_mul r7, r5, r8, r10, smulbt      @ r7.top = zeta*d1
+    pkhtb   r7, r7, r9, asr #16
+.endm
+```
+
+```asm
+.macro gs_layer len, reduce
+    mov     r3, r0                  @ start = 0
+1:
+    ldrsh   r5, [r1], #2            @ zeta
+    add     r11, r3, #\len          @ end of the block's first half
+2:
+    ldr     r6, [r3]                @ A = (r[j], r[j+1])
+    ldr     r7, [r3, #\len]         @ B = (r[j+len], r[j+len+1])
+    gs_butterfly
+  .if \reduce
+    barrett2
+  .endif
+    str     r7, [r3, #\len]
+    str     r6, [r3], #4
+    cmp     r3, r11
+    bne     2b
+    add     r3, r3, #\len           @ next block
+    cmp     r3, lr
+    bne     1b
+.endm
+```
+
+Layers 1–6 (Barrett only after layers 3 and 6):
+
+```asm
+    gs_layer 4, 0                   @ len 2
+    gs_layer 8, 0                   @ len 4
+    gs_layer 16, 1                  @ len 8, |a| reaches 8q: reduce
+    gs_layer 32, 0                  @ len 16
+    gs_layer 64, 0                  @ len 32
+    gs_layer 128, 1                 @ len 64, reduce
+```
+
+Layer 7 with the scaling by f folded in:
+
+```asm
+@ layer 7 (len 128), with the scaling by f folded in
+    ldr     r5, [r1]                @ (fqmul(zeta, f), f)
+    mov     r3, r0
+    add     r11, r0, #256           @ end of the first half
+3:
+    ldr     r6, [r3]
+    ldr     r7, [r3, #256]
+    ssub16  r8, r7, r6                          @ d = b - a
+    sadd16  r6, r6, r7                          @ a + b
+    montgomery_mul r9, r5, r8, r10              @ zeta*f*d0
+    montgomery_mul r7, r5, r8, r10, smulbt      @ zeta*f*d1
+    pkhtb   r7, r7, r9, asr #16
+    montgomery_mul r8, r5, r6, r10, smultb      @ f*(a0+b0)
+    montgomery_mul r9, r5, r6, r10, smultt      @ f*(a1+b1)
+    pkhtb   r6, r9, r8, asr #16
+    str     r7, [r3, #256]
+    str     r6, [r3], #4
+    cmp     r3, r11
+    bne     3b
+```
+
+---
+
+## 7. References to cite
+
+- FIPS 202 (SHA-3 / SHAKE) and FIPS 203 (ML-KEM), NIST.
+- Bertoni, Daemen, Peeters, Van Assche: *The Keccak reference* and the Keccak
+  implementation overview (bit interleaving, lane complementing); XKCP
+  (eXtended Keccak Code Package), ARMv7-M implementation, with optimizations by
+  Alexandre Adomnicai (used in `ml-kem/keccakf1600.S`).
+- Kannwischer, Rijneveld, Schwabe, Stoffelen: *pqm4: Testing and Benchmarking NIST
+  PQC on ARM Cortex-M4* (benchmark framework; the 32-bit accumulation in basemul
+  follows the pqm4 Kyber approach).
+- Botros, Kannwischer, Schwabe: *Memory-Efficient High-Speed Implementation of Kyber
+  on Cortex-M4* (packed butterflies, Barrett/Montgomery with DSP instructions,
+  lazy reduction).
+- Kyber/ML-KEM reference implementation (pq-crystals), from which the C code and the
+  `_ref` functions come.
+- Henry S. Warren, *Hacker's Delight* (bit interleaving by delta swaps, used in the
+  conversions).

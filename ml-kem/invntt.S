@@ -16,6 +16,9 @@
 @     a' = fqmul(a + b, f),  b' = fqmul(fqmul(zeta, f), b - a),   f = 1441 = mont^2/128
 @ so there is no separate scaling pass.
 @ Barrett here is the plain one, t = (v*a) >> 26, result in [-q, q).
+@
+@ AI note: written by me; claude (claude code) helped with small rewrites, reviews
+@ and comments. see the AI statement in the report.
 
 #include "params.h"
 

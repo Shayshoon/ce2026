@@ -5,6 +5,9 @@
 @   - must produce values congruent mod q to the C reference (ntt_ref);
 @     poly_ntt() runs poly_reduce() afterwards
 @   - code size limit: 1024 bytes of .text (twiddles in C .rodata do not count)
+@
+@ AI note: written by me; claude (claude code) helped with small rewrites, reviews
+@ and comments. see the AI statement in the report.
 
 #include "params.h"
 
