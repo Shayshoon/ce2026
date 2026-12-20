@@ -190,16 +190,18 @@ void polyvec_invntt_tomont(polyvec *r)
 }
 
 /*************************************************
-* Name:        polyvec_basemul_acc_montgomery
+* Name:        polyvec_basemul_acc_montgomery_ref
 *
 * Description: Multiply elements of a and b in NTT domain, accumulate into r,
 *              and multiply by 2^-16.
+*              C reference; the version actually used is
+*              polyvec_basemul_acc_montgomery() in poly_asm.S
 *
 * Arguments: - poly *r: pointer to output polynomial
 *            - const polyvec *a: pointer to first input vector of polynomials
 *            - const polyvec *b: pointer to second input vector of polynomials
 **************************************************/
-void polyvec_basemul_acc_montgomery(poly *r, const polyvec *a, const polyvec *b)
+void polyvec_basemul_acc_montgomery_ref(poly *r, const polyvec *a, const polyvec *b)
 {
   unsigned int i;
   poly t;
@@ -207,10 +209,10 @@ void polyvec_basemul_acc_montgomery(poly *r, const polyvec *a, const polyvec *b)
   poly_basemul_montgomery(r, &a->vec[0], &b->vec[0]);
   for(i=1;i<KYBER_K;i++) {
     poly_basemul_montgomery(&t, &a->vec[i], &b->vec[i]);
-    poly_add(r, r, &t);
+    poly_add_ref(r, r, &t);
   }
 
-  poly_reduce(r);
+  poly_reduce_ref(r);
 }
 
 /*************************************************

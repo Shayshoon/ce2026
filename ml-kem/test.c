@@ -248,6 +248,8 @@ extern void prof_poly_sub_ref(poly *r, const poly *a, const poly *b)
     __asm__("pqcrystals_kyber768_ref_poly_sub_ref") __attribute__((weak));
 extern void prof_poly_reduce_ref(poly *r)
     __asm__("pqcrystals_kyber768_ref_poly_reduce_ref") __attribute__((weak));
+extern void prof_polyvec_basemul_acc_montgomery_ref(poly *r, const polyvec *a, const polyvec *b)
+    __asm__("pqcrystals_kyber768_ref_polyvec_basemul_acc_montgomery_ref") __attribute__((weak));
 
 static uint64_t prof_total[3]; // measured cycles of keygen, encaps, decaps
 static uint64_t prof_sum[3];   // sum of all profiled blocks per operation
@@ -357,8 +359,14 @@ static void run_profile(void)
         hal_send_str("  ntt_ref (C, comparison): not in this commit");
     }
     r = a; PROFILE("poly_invntt_tomont",                   0, 4, 5, poly_invntt_tomont(&r));
-    PROFILE("polyvec_basemul_acc_montgomery",              3, 4, 5, polyvec_basemul_acc_montgomery(&r, &va, &vb));
-    PROFILE("  poly_basemul_montgomery (inside acc)",      0, 0, 0, poly_basemul_montgomery(&r, &a, &b));
+    PROFILE("polyvec_basemul_acc_montgomery (current)",    3, 4, 5, polyvec_basemul_acc_montgomery(&r, &va, &vb));
+    if (prof_polyvec_basemul_acc_montgomery_ref) {
+        PROFILE("  polyvec_basemul_acc_montgomery_ref (C, comparison)", 0, 0, 0, prof_polyvec_basemul_acc_montgomery_ref(&r, &va, &vb));
+        PROFILE("  poly_basemul_montgomery (C, inside the ref)", 0, 0, 0, poly_basemul_montgomery(&r, &a, &b));
+    } else {
+        hal_send_str("  polyvec_basemul_acc_montgomery_ref (C, comparison): not in this commit");
+        PROFILE("  poly_basemul_montgomery (inside acc)",  0, 0, 0, poly_basemul_montgomery(&r, &a, &b));
+    }
     r = a; PROFILE("poly_tomont",                          3, 0, 0, poly_tomont(&r));
     r = a; PROFILE("poly_reduce (current, direct calls)",  3, 4, 5, poly_reduce(&r));
     if (prof_poly_reduce_ref) {
