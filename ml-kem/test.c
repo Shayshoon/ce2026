@@ -246,6 +246,8 @@ extern void prof_poly_add_ref(poly *r, const poly *a, const poly *b)
     __asm__("pqcrystals_kyber768_ref_poly_add_ref") __attribute__((weak));
 extern void prof_poly_sub_ref(poly *r, const poly *a, const poly *b)
     __asm__("pqcrystals_kyber768_ref_poly_sub_ref") __attribute__((weak));
+extern void prof_invntt_ref(int16_t r[256])
+    __asm__("pqcrystals_kyber768_ref_invntt_ref") __attribute__((weak));
 extern void prof_poly_reduce_ref(poly *r)
     __asm__("pqcrystals_kyber768_ref_poly_reduce_ref") __attribute__((weak));
 extern void prof_polyvec_basemul_acc_montgomery_ref(poly *r, const polyvec *a, const polyvec *b)
@@ -358,7 +360,12 @@ static void run_profile(void)
     } else {
         hal_send_str("  ntt_ref (C, comparison): not in this commit");
     }
-    r = a; PROFILE("poly_invntt_tomont",                   0, 4, 5, poly_invntt_tomont(&r));
+    r = a; PROFILE("poly_invntt_tomont (current)",         0, 4, 5, poly_invntt_tomont(&r));
+    if (prof_invntt_ref) {
+        r = a; PROFILE("  invntt_ref (C, comparison)",     0, 0, 0, prof_invntt_ref(r.coeffs));
+    } else {
+        hal_send_str("  invntt_ref (C, comparison): not in this commit");
+    }
     PROFILE("polyvec_basemul_acc_montgomery (current)",    3, 4, 5, polyvec_basemul_acc_montgomery(&r, &va, &vb));
     if (prof_polyvec_basemul_acc_montgomery_ref) {
         PROFILE("  polyvec_basemul_acc_montgomery_ref (C, comparison)", 0, 0, 0, prof_polyvec_basemul_acc_montgomery_ref(&r, &va, &vb));
