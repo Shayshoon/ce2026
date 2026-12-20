@@ -1,0 +1,33 @@
+ead91ec
+
+=== Test 1: SHAKE256 Test Vector ===
+
+✓ SHAKE256 test vector PASSED
+
+
+=== Benchmarks ===
+
+cycles for SHAKE256:
+288997
+
+cycles for KeccakF1600:
+18837
+
+cycles for keccakf1600 (asm only):
+16408
+
+Benchmarks completed!
+
+
+=== Stack Usage Measurements ===
+
+Measuring SHAKE256 stack usage...
+
+stack usage for SHAKE256: 1128 bytes
+Measuring KeccakF1600 stack usage...
+
+stack usage for KeccakF1600: 512 bytes
+Stack measurements completed!
+
+
+*** ALL GOOD ***
