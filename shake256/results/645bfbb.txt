@@ -1,0 +1,40 @@
+645bfbb
+
+=== Test 1: SHAKE256 Test Vector ===
+
+✓ SHAKE256 test vector PASSED
+
+
+=== Benchmarks ===
+
+cycles for SHAKE256:
+227495
+
+cycles for KeccakF1600:
+16787
+
+cycles for keccakf1600 (asm only):
+14263
+
+Benchmarks completed!
+
+
+=== Stack Usage Measurements ===
+
+Measuring SHAKE256 stack usage...
+
+stack usage for SHAKE256: 704 bytes
+Measuring KeccakF1600 stack usage...
+
+stack usage for KeccakF1600: 328 bytes
+Stack measurements completed!
+
+
+*** ALL GOOD ***
+
+=== Code Size Analysis ===
+   text    data     bss     dec     hex filename
+   1775       0       0    1775     6ef obj/test.c.o
+   1460       0       0    1460     5b4 obj/shake256.c.o
+   2080       0       0    2080     820 obj/keccakf1600.S.o
+   5315       0       0    5315    14c3 (TOTALS)
