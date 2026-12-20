@@ -16,16 +16,37 @@ them too.
 Rule for every step: QEMU test vector passes, then a board run saved under the
 commit hash (results/<hash>.txt), same as ML-KEM.
 
+## Status (2026-12-20): done, faster than XKCP
+
+| commit | step | asm only | SHAKE256 | SHAKE256 stack | asm code |
+|---|---|---|---|---|---|
+| ead91ec | 0: measure (start) | 16,408 | 288,997 | 1,128 B | 1,976 B |
+| 3097759 | 1: macros | same code | | | |
+| 93084fd | 2: interleaved state in SHAKE256 | 16,386 | 259,377 | 688 B | 1,976 B |
+| 54fe4b2 | 3a: two rounds per loop | 15,983 | 253,295 | 680 B | 3,648 B |
+| bec4ff6 | 3b: lazy rotations in round A | 15,165 | 241,066 | 680 B | 3,464 B |
+| b519024 | 5: parities during chi (added, see below) | **12,816** | **205,771** | 704 B | 3,300 B |
+| | XKCP | 13,847 | 220,618 | 296 B | 8,096 B |
+
+"asm only" is the bare `keccakf1600` on an interleaved state (added in step 0).
+The conversions cost 2,429 cycles per permutation at the start (18,837 vs 16,408).
+
+Overall: SHAKE256 28.8% faster, stack 40% smaller. Against XKCP: permutation
+7.4% faster, SHAKE256 6.7% faster, under half the code (XKCP still wins on stack).
+
+Step 4 was skipped: after step 2 the remaining conversions are 17 lanes per
+block, about 13.5k of SHAKE256's 205,771 cycles.
+
 ---
 
-## Step 0: measure the conversion cost (small)
+## Step 0: measure the conversion cost (small) — done, ead91ec
 
 In test.c, also time the bare asm `keccakf1600(interleaved_state)` next to the
 existing benchmark. The difference is the C conversion cost. That number tells
 us how much step 2 is worth, and it makes the XKCP comparison fair: XKCP's
 13,847 doesn't include the same conversions.
 
-## Step 1: macros instead of generated code (same speed)
+## Step 1: macros instead of generated code (same speed) — done, 3097759
 
 Replace the Python-printed blocks with assembler macros:
 
@@ -39,7 +60,7 @@ Check: `arm-none-eabi-objdump -d` of the old and new object must be
 identical. Then speed and size are unchanged automatically, and the next steps
 are much easier to write. About 650 lines down to ~200.
 
-## Step 2: keep the state interleaved inside SHAKE256 (C only, likely the biggest win)
+## Step 2: keep the state interleaved inside SHAKE256 (C only, likely the biggest win) — done, 93084fd
 
 `keccak_absorb` and `keccak_squeezeblocks` keep a `uint32_t[50]` interleaved state
 and call the asm directly:
@@ -54,7 +75,7 @@ the same idea XKCP uses.
 Also, in `KeccakF1600_StatePermute`, convert in place inside the caller's 200 B
 state instead of a second 200 B buffer: about −200 B of benchmark stack.
 
-## Step 3: two rounds per loop iteration + folded rotations
+## Step 3: two rounds per loop iteration + folded rotations — done, 54fe4b2 (3a), bec4ff6 (3b)
 
 **3a. Unroll 2 rounds.** Round A reads the state and writes the stack buffer;
 round B reads the buffer and writes the state. The buffers no longer swap, so
@@ -81,11 +102,31 @@ an `.if` to skip a shift of 0, which isn't encodable.
 Use a small Python model of the pending offsets to check the amounts before
 writing asm.
 
-## Step 4 (optional): conversions in assembly
+## Step 4 (optional): conversions in assembly — skipped
 
 Only if step 0 shows the conversions are still significant after step 2. Each
 delta-swap step is `eor t, x, x, lsr #k; and t, t, m; eor x, x, t; eor x, x, t, lsl #k`,
 with the masks kept in registers.
+
+## Step 5 (added): column parities during chi — done, b519024
+
+Each round started by reloading all 50 words just to compute the column
+parities, alternating ldr and eor (so the loads couldn't pipeline). Now each
+round xors its chi outputs into 5 accumulators (r8-r12) while storing them.
+Even half-rows first, then the even parities go to the stack, then the odd
+half-rows; the odd parities stay in registers for the next round's theta.
+Round A's outputs owe rotations, so they are accumulated with a free shift.
+One parity pass runs before the loop. lazy_rot.py generates both round macros
+(`python3 lazy_rot.py --write`) and checks them against a reference Keccak-f.
+Saved 2,349 cycles per permutation, about twice the estimate.
+
+## Ideas left
+
+- Lazy rotations in round B too (~576 cycles): only if the pending rotations
+  come back to the same pattern after two rounds. Search with lazy_rot.py first.
+- Clock diagnostic: run once at CLOCK_BENCHMARK (no flash wait states) to see
+  whether instruction fetch still costs cycles.
+- C conversions: ~13.5k cycles per SHAKE256 call outside the permutation.
 
 ## Not doing
 
