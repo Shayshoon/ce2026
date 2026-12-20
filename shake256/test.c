@@ -185,7 +185,7 @@ static void run_stack(void)
 
 int main(void)
 {
-  hal_setup(CLOCK_FAST);
+  hal_setup(CLOCK_BENCHMARK); // 24 MHz: no flash wait states
 
   // First test: verify SHAKE256 test vector
   int test_result = run_test();
