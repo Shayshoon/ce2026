@@ -134,6 +134,83 @@ Saved 2,349 cycles per permutation, about twice the estimate.
 - Lane complementing: no gain on the M4, since bic is already and-not.
 - Full lazy rotations across all rounds: needs code per round pattern, XKCP territory.
 
+## Part 2 (2026-12-20): single round, code density
+
+The instructions say "no round unrolling" for the permutation, so the
+two-round loop (b519024, 12,816 cycles) was replaced by one round per
+iteration (645bfbb): **14,263 cycles**, SHAKE256 227,495, code 2,080 B.
+XKCP: 13,847 / 220,618.
+
+### Finding: the loop is limited by instruction fetch from flash
+
+At CLOCK_FAST (168 MHz, 5 flash wait states) the flash delivers 16 bytes per
+6 cycles, ~2.67 B/cycle. Both versions run at almost exactly that:
+
+| | loop code | cycles | bytes/cycle |
+|---|---|---|---|
+| single round (645bfbb) | 1,520 B per round | 594 per round | 2.56 |
+| two rounds (b519024) | 2,744 B per iteration | 1,068 per iteration | 2.57 |
+
+The loop is also larger than the 1 KB ART instruction cache, so it streams
+from flash every round. So what matters now is **code bytes per round**, not
+instruction count: each byte removed saves ~0.4 cycles per round, ~9 cycles
+per permutation. (This also explains why 3b and step 5 beat their estimates.)
+
+Per round now: 432 instructions, 1,520 B; 47 ror (32-bit only), 82 eor and
+50 bic that are 32-bit (high registers or shifts), 78 ldr/str that are 32-bit.
+
+### Step 6: confirm with a clock check (one board run, not committed)
+
+Run once with `hal_setup(CLOCK_BENCHMARK)` (24 MHz, 0 wait states). If the
+permutation drops to roughly instruction-bound (~11-12k cycles), the finding
+holds. Official numbers stay at CLOCK_FAST.
+
+### Step 7: 16-bit encodings (small change, likely big)
+
+Outside an IT block, the 16-bit eor/bic/mov forms are the flag-setting ones
+(`eors rd, rm`, `bics rd, rm`), and they need rd == rn and low registers. 70 of
+the round's eor are already low-register and can become `eors` just by writing
+them that way (operands swapped where needed): −140 B per round. Flags don't
+matter anywhere except the loop's own cmp/bne.
+Estimate: −55 cycles per round, ~−1,300 per permutation.
+
+### Step 8: lazy rotations in a single round (fixed pattern)
+
+With one round body, the pending rotations must be the same pattern every round.
+That works if the mixing terms D are brought to frame 0 (true values) in theta:
+at most 10 ror per round, fewer where a frame is already 0. Then:
+
+- theta eor takes the incoming pending rotation in its free shift:
+  `eor a, D, L, ror #P[L]`, so a is the true, unrotated word
+- chi folds rho into its shifts (as round A did), so output word w is stored
+  owing P[w] = rho of its third chi input, the same in every round
+- parity accumulation takes P[w] in its free shift
+- round constants are stored pre-rotated (P of lane 0,0's two words)
+- entering the pattern: the parity pass before the loop already loads every
+  word: add a ror and a str back. Leaving: one pass after the loop (ldr, ror, str)
+
+Removes 47 ror and adds <=10: about −148 B and −37 instructions per round,
+minus ~250 cycles for the two passes. Estimate ~−1,100 cycles per permutation.
+Check every amount with a Python model first (bring back lazy_rot.py, adapted).
+
+### Step 9: get the loop under 1 KB (stretch)
+
+After steps 7 and 8 the loop is ~1,230 B. Under ~1 KB it would run from the
+instruction cache after the first round, at 0 wait states, which would be a
+large jump. Candidates: register assignment so more chi and parity ops are
+low-register (the accumulators r8-r12 force 32-bit eor), ldr/str offsets
+<= 124 for 16-bit encodings (a second base pointer for rows 3-4), and the loop
+bookkeeping (round constant pointer reloaded and stored twice per round, end
+pointer load, 3 movs). Measure bytes with objdump at every change.
+
+### Step 10: the C side
+
+SHAKE256 spends 227,495 − 15 × 14,263 ≈ 13.5k cycles outside the permutation
+(6%), mostly the 17 lane conversions per block. Asm versions of xor_lane and
+store_lane, or tighter C. Estimate −4 to −6k cycles per SHAKE256 call.
+
+Order: 6 → 7 → 8 → 9 → 10. Each step: QEMU test vector, board run, results file.
+
 ## After this
 
 Update the Part A slides (keccak-results, keccak-plan) with the new numbers.
