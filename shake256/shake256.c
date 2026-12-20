@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "shake256.h"
+#include "keccak_pattern.h"
 
 /*
  * The Keccak state is kept bit-interleaved: lane i is stored as two 32-bit words,
@@ -19,8 +20,21 @@
  * and only converts the 17 rate lanes it absorbs or squeezes per block, instead of
  * converting all 25 lanes in and out around every permutation.
  *
+ * On top of that, every word w is kept rotated left by keccak_rot[w] (keccak_pattern.h):
+ * the asm leaves the rho rotations pending instead of doing them, in a pattern that is
+ * the same every round, and takes and returns the state in that form. So the words
+ * SHAKE256 absorbs or squeezes are rotated here, as part of the conversion.
+ *
  * The uint64_t state[25] of the public API is the same 200 bytes, used as uint32_t[50].
  */
+
+static inline uint32_t rol32(uint32_t x, unsigned n) {
+    return (x << (n & 31)) | (x >> ((32 - n) & 31));
+}
+
+static inline uint32_t ror32(uint32_t x, unsigned n) {
+    return (x >> (n & 31)) | (x << ((32 - n) & 31));
+}
 
 #define RATE_LANES (SHAKE256_RATE / 8)
 
@@ -58,20 +72,21 @@ static inline void deinterleave(uint32_t even, uint32_t odd, uint32_t *lo, uint3
     *hi = zip32((even >> 16) | (odd & 0xFFFF0000UL));
 }
 
-// xor 8 little-endian input bytes into interleaved lane i
+// xor 8 little-endian input bytes into lane i (interleaved, rotated into the pattern)
 static inline void xor_lane(uint32_t *s, size_t i, const uint8_t *in) {
     uint32_t lo, hi, even, odd;
     memcpy(&lo, in, 4);
     memcpy(&hi, in + 4, 4);
     interleave(lo, hi, &even, &odd);
-    s[2 * i] ^= even;
-    s[2 * i + 1] ^= odd;
+    s[2 * i] ^= rol32(even, keccak_rot[2 * i]);
+    s[2 * i + 1] ^= rol32(odd, keccak_rot[2 * i + 1]);
 }
 
-// write interleaved lane i as 8 little-endian bytes
+// write lane i as 8 little-endian bytes
 static inline void store_lane(uint8_t *out, const uint32_t *s, size_t i) {
     uint32_t lo, hi;
-    deinterleave(s[2 * i], s[2 * i + 1], &lo, &hi);
+    deinterleave(ror32(s[2 * i], keccak_rot[2 * i]),
+                 ror32(s[2 * i + 1], keccak_rot[2 * i + 1]), &lo, &hi);
     memcpy(out, &lo, 4);
     memcpy(out + 4, &hi, 4);
 }
@@ -80,7 +95,8 @@ static inline void store_lane(uint8_t *out, const uint32_t *s, size_t i) {
  * Name:        KeccakF1600_StatePermute
  *
  * Description: The Keccak F1600 Permutation on a normal (non-interleaved) state.
- *              Converts in place, runs the asm permutation, converts back.
+ *              Converts in place (interleave, rotate into the pattern), runs the
+ *              asm permutation, converts back.
  *              SHAKE256 itself does not use this; it is kept for the benchmark.
  *
  * Arguments:   - uint64_t *state: pointer to input/output Keccak state
@@ -90,10 +106,13 @@ void KeccakF1600_StatePermute(uint64_t *state) {
 
     for (int i = 0; i < 25; i++) {
         interleave(s[2 * i], s[2 * i + 1], &s[2 * i], &s[2 * i + 1]);
+        s[2 * i] = rol32(s[2 * i], keccak_rot[2 * i]);
+        s[2 * i + 1] = rol32(s[2 * i + 1], keccak_rot[2 * i + 1]);
     }
     keccakf1600(s);
     for (int i = 0; i < 25; i++) {
-        deinterleave(s[2 * i], s[2 * i + 1], &s[2 * i], &s[2 * i + 1]);
+        deinterleave(ror32(s[2 * i], keccak_rot[2 * i]),
+                     ror32(s[2 * i + 1], keccak_rot[2 * i + 1]), &s[2 * i], &s[2 * i + 1]);
     }
 }
 
@@ -137,7 +156,7 @@ static void keccak_absorb(uint32_t *s, const uint8_t *m, size_t mlen, uint8_t p)
     xor_lane(s, i, t);
 
     // final padding bit: bit 63 of the last rate lane, an odd bit -> top bit of its odd word
-    s[2 * (RATE_LANES - 1) + 1] ^= 0x80000000UL;
+    s[2 * (RATE_LANES - 1) + 1] ^= rol32(0x80000000UL, keccak_rot[2 * (RATE_LANES - 1) + 1]);
 }
 
 /*************************************************

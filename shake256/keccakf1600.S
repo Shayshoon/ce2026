@@ -226,7 +226,9 @@ round_constants:
 // ---- lazy rotations
 // every word of the state is stored still owing a right rotation, its pending rotation
 // P[w], the same in every round (lazy_rot.py explains and checks this). the true word
-// is the stored word rotated right by P[w].
+// is the stored word rotated right by P[w]. the caller's state is in this form too, on
+// entry and on return: shake256.c rotates the words it absorbs and squeezes
+// (keccak_pattern.h has P).
 
 // one half row with lazy rotations: theta, rho, chi, iota and the parities.
 // the source words owe their pending rotations, which go into the theta eor:
@@ -254,33 +256,7 @@ round_constants:
         chi_acc r12, r7, r3, r4, (\rot4-\rot1)&31, (\rot0-\rot1)&31, r1, \dst+32, \p4, \init
 .endm
 
-// before the loop, on the caller's state (r0): rotate a word left by its pending rotation
-// (\rot = 32 - P), store it back, and start (enter_first) or xor into (enter_word) the
-// parity accumulator of its column, shifted by \k into the accumulator's frame.
-.macro enter_first acc, off, rot
-        ldr \acc, [r0, #\off]
-        rotr \acc, \rot
-        str \acc, [r0, #\off]
-.endm
-.macro enter_word acc, off, rot, k
-        ldr r2, [r0, #\off]
-    .if \rot != 0
-        ror r2, r2, #\rot
-        str r2, [r0, #\off]
-    .endif
-        eor_sh \acc, \acc, r2, \k
-.endm
-
-// after the loop: rotate a word right by its pending rotation, giving the true word
-.macro leave_word off, rot
-    .if \rot != 0
-        ldr r2, [r0, #\off]
-        ror r2, r2, #\rot
-        str r2, [r0, #\off]
-    .endif
-.endm
-
-// ---- the round, and the passes before and after the loop
+// ---- the round, and the parities of the input
 // a round: mixing terms from the parities the previous round left (even ones at sp+240,
 // odd ones in r8-r12), then the 5 even half rows, save their parities, then the 5 odd ones.
 // reads the state at r0, writes the new state at r1.
@@ -331,114 +307,99 @@ round_constants:
         half_row_lazy 164, 20, 64, 112, 120, 172, 228, 212, 216, 200, 224, 25, 18, 29, 27, 12, 1, 5, 13, 12, 31, 2, 22, 6, 1, 27, 0, 0
 .endm
 
-// before the loop: rotate every word of the caller's state left by its pending
-// rotation, and compute the column parities in their frames
-// (even parities in r3-r7, odd parities in r8-r12)
-.macro enter_pattern
-        enter_first r3, 0, 22
-        enter_first r8, 4, 21
-        enter_first r4, 8, 11
-        enter_first r9, 12, 10
-        enter_first r5, 16, 7
-        enter_first r10, 20, 7
-        enter_first r6, 24, 0
-        enter_first r11, 28, 0
-        enter_first r7, 32, 22
-        enter_first r12, 36, 22
-        enter_word r3, 40, 2, 20
-        enter_word r8, 44, 1, 20
-        enter_word r4, 48, 23, 20
-        enter_word r9, 52, 22, 20
-        enter_word r5, 56, 31, 8
-        enter_word r10, 60, 30, 9
-        enter_word r6, 64, 14, 18
-        enter_word r11, 68, 14, 18
-        enter_word r7, 72, 10, 12
-        enter_word r12, 76, 10, 12
-        enter_word r3, 80, 13, 9
-        enter_word r8, 84, 12, 9
-        enter_word r4, 88, 4, 7
-        enter_word r9, 92, 4, 6
-        enter_word r5, 96, 9, 30
-        enter_word r10, 100, 9, 30
-        enter_word r6, 104, 1, 31
-        enter_word r11, 108, 0, 0
-        enter_word r7, 112, 3, 19
-        enter_word r12, 116, 3, 19
-        enter_word r3, 120, 5, 17
-        enter_word r8, 124, 5, 16
-        enter_word r4, 128, 8, 3
-        enter_word r9, 132, 7, 3
-        enter_word r5, 136, 28, 11
-        enter_word r10, 140, 28, 11
-        enter_word r6, 144, 14, 18
-        enter_word r11, 148, 13, 19
-        enter_word r7, 152, 18, 4
-        enter_word r12, 156, 18, 4
-        enter_word r3, 160, 20, 2
-        enter_word r8, 164, 19, 2
-        enter_word r4, 168, 21, 22
-        enter_word r9, 172, 20, 22
-        enter_word r5, 176, 1, 6
-        enter_word r10, 180, 1, 6
-        enter_word r6, 184, 31, 1
-        enter_word r11, 188, 31, 1
-        enter_word r7, 192, 28, 26
-        enter_word r12, 196, 27, 27
-.endm
-
-// after the loop: rotate every word right by its pending rotation (true state)
-.macro leave_pattern
-        leave_word 0, 10
-        leave_word 4, 11
-        leave_word 8, 21
-        leave_word 12, 22
-        leave_word 16, 25
-        leave_word 20, 25
-        leave_word 24, 0
-        leave_word 28, 0
-        leave_word 32, 10
-        leave_word 36, 10
-        leave_word 40, 30
-        leave_word 44, 31
-        leave_word 48, 9
-        leave_word 52, 10
-        leave_word 56, 1
-        leave_word 60, 2
-        leave_word 64, 18
-        leave_word 68, 18
-        leave_word 72, 22
-        leave_word 76, 22
-        leave_word 80, 19
-        leave_word 84, 20
-        leave_word 88, 28
-        leave_word 92, 28
-        leave_word 96, 23
-        leave_word 100, 23
-        leave_word 104, 31
-        leave_word 108, 0
-        leave_word 112, 29
-        leave_word 116, 29
-        leave_word 120, 27
-        leave_word 124, 27
-        leave_word 128, 24
-        leave_word 132, 25
-        leave_word 136, 4
-        leave_word 140, 4
-        leave_word 144, 18
-        leave_word 148, 19
-        leave_word 152, 14
-        leave_word 156, 14
-        leave_word 160, 12
-        leave_word 164, 13
-        leave_word 168, 11
-        leave_word 172, 12
-        leave_word 176, 31
-        leave_word 180, 31
-        leave_word 184, 1
-        leave_word 188, 1
-        leave_word 192, 4
-        leave_word 196, 5
+// before the loop: the column parities of the caller's state (already in the
+// pattern), in their frames. even parities in r3-r7, odd parities in r8-r12
+.macro input_parities
+        ldr r3, [r0, #0]
+        ldr r8, [r0, #4]
+        ldr r4, [r0, #8]
+        ldr r9, [r0, #12]
+        ldr r5, [r0, #16]
+        ldr r10, [r0, #20]
+        ldr r6, [r0, #24]
+        ldr r11, [r0, #28]
+        ldr r7, [r0, #32]
+        ldr r12, [r0, #36]
+        ldr r2, [r0, #40]
+        ldr lr, [r0, #44]
+        eor_sh r3, r3, r2, 20
+        eor_sh r8, r8, lr, 20
+        ldr r2, [r0, #48]
+        ldr lr, [r0, #52]
+        eor_sh r4, r4, r2, 20
+        eor_sh r9, r9, lr, 20
+        ldr r2, [r0, #56]
+        ldr lr, [r0, #60]
+        eor_sh r5, r5, r2, 8
+        eor_sh r10, r10, lr, 9
+        ldr r2, [r0, #64]
+        ldr lr, [r0, #68]
+        eor_sh r6, r6, r2, 18
+        eor_sh r11, r11, lr, 18
+        ldr r2, [r0, #72]
+        ldr lr, [r0, #76]
+        eor_sh r7, r7, r2, 12
+        eor_sh r12, r12, lr, 12
+        ldr r2, [r0, #80]
+        ldr lr, [r0, #84]
+        eor_sh r3, r3, r2, 9
+        eor_sh r8, r8, lr, 9
+        ldr r2, [r0, #88]
+        ldr lr, [r0, #92]
+        eor_sh r4, r4, r2, 7
+        eor_sh r9, r9, lr, 6
+        ldr r2, [r0, #96]
+        ldr lr, [r0, #100]
+        eor_sh r5, r5, r2, 30
+        eor_sh r10, r10, lr, 30
+        ldr r2, [r0, #104]
+        ldr lr, [r0, #108]
+        eor_sh r6, r6, r2, 31
+        eor_sh r11, r11, lr, 0
+        ldr r2, [r0, #112]
+        ldr lr, [r0, #116]
+        eor_sh r7, r7, r2, 19
+        eor_sh r12, r12, lr, 19
+        ldr r2, [r0, #120]
+        ldr lr, [r0, #124]
+        eor_sh r3, r3, r2, 17
+        eor_sh r8, r8, lr, 16
+        ldr r2, [r0, #128]
+        ldr lr, [r0, #132]
+        eor_sh r4, r4, r2, 3
+        eor_sh r9, r9, lr, 3
+        ldr r2, [r0, #136]
+        ldr lr, [r0, #140]
+        eor_sh r5, r5, r2, 11
+        eor_sh r10, r10, lr, 11
+        ldr r2, [r0, #144]
+        ldr lr, [r0, #148]
+        eor_sh r6, r6, r2, 18
+        eor_sh r11, r11, lr, 19
+        ldr r2, [r0, #152]
+        ldr lr, [r0, #156]
+        eor_sh r7, r7, r2, 4
+        eor_sh r12, r12, lr, 4
+        ldr r2, [r0, #160]
+        ldr lr, [r0, #164]
+        eor_sh r3, r3, r2, 2
+        eor_sh r8, r8, lr, 2
+        ldr r2, [r0, #168]
+        ldr lr, [r0, #172]
+        eor_sh r4, r4, r2, 22
+        eor_sh r9, r9, lr, 22
+        ldr r2, [r0, #176]
+        ldr lr, [r0, #180]
+        eor_sh r5, r5, r2, 6
+        eor_sh r10, r10, lr, 6
+        ldr r2, [r0, #184]
+        ldr lr, [r0, #188]
+        eor_sh r6, r6, r2, 1
+        eor_sh r11, r11, lr, 1
+        ldr r2, [r0, #192]
+        ldr lr, [r0, #196]
+        eor_sh r7, r7, r2, 26
+        eor_sh r12, r12, lr, 27
 .endm
 // ---- generated by lazy_rot.py: end
 
@@ -462,10 +423,9 @@ keccakf1600:
 // r1 - destination state (the stack buffer in the first round)
 // r2-r12, lr - working regs
 
-    // rotate the state into the lazy pattern and compute the column parities of the
-    // input, once. after that every round computes the parities for the next one while
-    // it stores its chi outputs. even parities in r3-r7, odd parities in r8-r12
-    enter_pattern
+    // column parities of the input, once. after that every round computes the parities
+    // for the next one while it stores its chi outputs. even parities in r3-r7, odd in r8-r12
+    input_parities
     str r3, [sp, #240]
     str r4, [sp, #244]
     str r5, [sp, #248]
@@ -486,10 +446,8 @@ round_start:
         bne round_start
 round_end:
 
-    // 24 rounds is an even number, so the final state is back in the caller's buffer (r0).
-    // rotate every word out of the lazy pattern
-    leave_pattern
-
+    // 24 rounds is an even number, so the final state is back in the caller's buffer (r0),
+    // still in the lazy pattern
     add sp, sp, #268 // remove the second state buffer
     pop {r4-r11, pc}  // recover callee saved registers and return to the C caller
 
