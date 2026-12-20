@@ -214,7 +214,10 @@ Check every amount with a Python model first (bring back lazy_rot.py, adapted).
 - loop bookkeeping: the round constant pointer is loaded and stored twice per
   round, plus the end pointer load, cmp and 3 movs (~12 cycles per round)
 - load pipelining: in load_theta, ldr and eor alternate in places, so some
-  loads can't issue back to back
+  loads can't issue back to back. **Tried, reverted:** the first half row of each
+  pass loaded all 10 words and mixing terms (and the round constant) back to back
+  into r8-r12. On the board it was *slower*: 11,477 → 11,645 cycles. My cycle
+  model of the M4 load pipeline was wrong here; not pursued further.
 - step 7 (16-bit encodings) and step 9 (fit in the 1 KB cache) mattered only
   because of wait states; at 24 MHz they're worth little. Dropped.
 
