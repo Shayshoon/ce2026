@@ -125,42 +125,13 @@ round_constants:
         eor r11, r11, r2
 .endm
 
-// parity_row for round B, whose words owe the rotations round A left them (pending).
-// each parity register is kept in the "frame" of its row-0 word: it holds the true parity
-// rotated left by that word's pending amount. so every other word is xored in shifted by
-// (its pending - pending of the row-0 word): \k0-\k9 in load order, \kprev for the word
-// left over from the previous row. the amounts come from lazy_rot.py.
-.macro parity_row_b src, base, kprev, k0, k1, k2, k3, k4, k5, k6, k7, k8, k9, first=0
-        ldr r2, [\src, #\base+0]
-    .if \first == 0
-        eor_sh r12, r12, lr, \kprev
-    .endif
-        ldr lr, [\src, #\base+8]
-        eor_sh r3, r3, r2, \k0
-        ldr r2, [\src, #\base+16]
-        eor_sh r4, r4, lr, \k1
-        ldr lr, [\src, #\base+24]
-        eor_sh r5, r5, r2, \k2
-        ldr r2, [\src, #\base+32]
-        eor_sh r6, r6, lr, \k3
-        ldr lr, [\src, #\base+4]
-        eor_sh r7, r7, r2, \k4
-        ldr r2, [\src, #\base+12]
-        eor_sh r8, r8, lr, \k5
-        ldr lr, [\src, #\base+20]
-        eor_sh r9, r9, r2, \k6
-        ldr r2, [\src, #\base+28]
-        eor_sh r10, r10, lr, \k7
-        ldr lr, [\src, #\base+36]
-        eor_sh r11, r11, r2, \k8
-.endm
 
 // mixing terms of column \x, saved on the stack (even at sp+200+4x, odd at sp+220+4x):
 //   even term = even parity of column x-1 xor (odd parity of column x+1 rotated by 1)
 //   odd term  = odd parity of column x-1  xor even parity of column x+1
 // (a 64-bit rotation by 1 on interleaved words: the old odd word, rotated by 1, becomes the even word)
 // \ke, \ko: shifts of the second operands. round A: 31 and 0. round B adds the
-// rotation differences of its parity frames (see parity_row_b), computed by lazy_rot.py.
+// rotation differences of its parity frames (see lazy_rot.py).
 .macro theta_col x, e_prev, o_next, o_prev, e_next, ke=31, ko=0
         eor_sh r2, \e_prev, \o_next, \ke
         str r2, [sp, #200+4*\x]
@@ -193,48 +164,96 @@ round_constants:
     .endif
 .endm
 
-// one chi output: \out = \a xor (\c and not \b), stored at \dstreg+\dst.
-// if \iota is 1, the round constant (in lr) is xored in too.
-.macro chi_out out, a, b, c, dstreg, dst, iota=0
-        bic \out, \c, \b
-        eor \out, \out, \a
-    .if \iota
-        eor \out, \out, lr
-    .endif
-        str \out, [\dstreg, #\dst]
-.endm
-
-// one half of a new row: the even (or odd) words of the 5 lanes that pi moves into it.
+// ---- half rows
+// a half row is the even (or odd) words of one new row: the 5 lanes pi moves into it.
+// chi only mixes even words with even words and odd with odd, so each half is done on its own.
+// registers in a half row:
+//   r3-r7    the 5 words (a0-a4)
+//   r8-r12   parity accumulators of the new state, one per column. all even half rows of a
+//            round are done first, then the odd ones, so 5 accumulators are enough. the
+//            first half row of each pass (row 0, init = 1) sets them instead of xoring.
+//   r2, lr   temporaries (mixing terms, chi outputs, the round constant)
+// arguments:
 //   \src, \dstreg   registers holding the source and destination state (r0 or sp)
 //   \dst            byte offset in the destination of the row's first word
 //   \l0-\l4         byte offsets in the source of the 5 words (pi decides which lanes)
 //   \d0-\d4         stack offsets of the mixing term for each word (theta)
-//   \k0-\k4         theta shift of each word (round B, from lazy_rot.py)
-//   \rot0-\rot4     32-bit rotation of each word (rho, plus the frame of the mixing term)
 //   \iota           1 for row 0: load the next round constant and xor it into the first word
-// chi only mixes even words with even words and odd with odd, so each half is done on its own.
-.macro half_row_b src, dstreg, dst, l0, l1, l2, l3, l4, d0, d1, d2, d3, d4, k0, k1, k2, k3, k4, rot0, rot1, rot2, rot3, rot4, iota=0
-        // load everything first, so the loads run back to back
+
+// load the 5 words and xor in their mixing terms (theta), two temporaries taking turns.
+// \k0-\k4: in round B the words owe rotations: a = D xor (L ror k) is the true value
+// rotated into the frame of D. round A passes 0.
+.macro load_theta src, l0, l1, l2, l3, l4, d0, d1, d2, d3, d4, k0, k1, k2, k3, k4
         ldr r3, [\src, #\l0]
         ldr r4, [\src, #\l1]
         ldr r5, [\src, #\l2]
         ldr r6, [\src, #\l3]
         ldr r7, [\src, #\l4]
-        ldr r8, [sp, #\d0]
-        ldr r9, [sp, #\d1]
-        ldr r10, [sp, #\d2]
-        ldr r11, [sp, #\d3]
-        ldr r12, [sp, #\d4]
+        ldr r2, [sp, #\d0]
+        ldr lr, [sp, #\d1]
+        eor_sh r3, r2, r3, \k0
+        eor_sh r4, lr, r4, \k1
+        ldr r2, [sp, #\d2]
+        ldr lr, [sp, #\d3]
+        eor_sh r5, r2, r5, \k2
+        eor_sh r6, lr, r6, \k3
+        ldr r2, [sp, #\d4]
+        eor_sh r7, r2, r7, \k4
+.endm
+
+// one chi output: out = (a ror sa) xor (c and not (b ror sb)), stored at \dstreg+\dst and
+// xored into the parity accumulator \acc, shifted by \p (the accumulator's frame).
+// with \init, the output is computed straight into \acc. with \iota, the round constant
+// (in lr) is xored in too.
+.macro chi_acc acc, a, b, c, sa, sb, dstreg, dst, p, init, iota=0
+    .if \init
+        bic_sh \acc, \c, \b, \sb
+        eor_sh \acc, \acc, \a, \sa
+      .if \iota
+        eor \acc, \acc, lr
+      .endif
+        str \acc, [\dstreg, #\dst]
+    .else
+        bic_sh r2, \c, \b, \sb
+        eor_sh r2, r2, \a, \sa
+      .if \iota
+        eor r2, r2, lr
+      .endif
+        str r2, [\dstreg, #\dst]
+        eor_sh \acc, \acc, r2, \p
+    .endif
+.endm
+
+// half row for round A: true words in, no rho rotations at all.
+// chi output j is  a_j' xor (a_j+2' and not a_j+1'), where a' = a rotated by its rho amount r.
+// all three are computed in the frame of a_j+2 (rotated right by r_j+2 still to do):
+//   bic t, a_j+2, a_j+1, ror #(r_j+1 - r_j+2)
+//   eor t, t, a_j, ror #(r_j - r_j+2)
+// so output j is stored owing a right rotation of r_j+2, which round B folds into its shifts.
+// the round constant for lane 0,0 is stored pre-rotated to match (see rc_a).
+//   \rot0-\rot4     rho amount of each word (32-bit rotation on the interleaved halves)
+//   \p0-\p4         parity shift of each output (from lazy_rot.py)
+.macro half_row_a src, dst, l0, l1, l2, l3, l4, d0, d1, d2, d3, d4, rot0, rot1, rot2, rot3, rot4, p0, p1, p2, p3, p4, init, iota
+        load_theta \src, \l0, \l1, \l2, \l3, \l4, \d0, \d1, \d2, \d3, \d4, 0, 0, 0, 0, 0
+    .if \iota
+        ldr lr, [r1], #4        // next round constant word (pre-rotated)
+    .endif
+        chi_acc r8,  r3, r4, r5, (\rot0-\rot2)&31, (\rot1-\rot2)&31, sp, \dst+0,  \p0, \init, \iota
+        chi_acc r9,  r4, r5, r6, (\rot1-\rot3)&31, (\rot2-\rot3)&31, sp, \dst+8,  \p1, \init
+        chi_acc r10, r5, r6, r7, (\rot2-\rot4)&31, (\rot3-\rot4)&31, sp, \dst+16, \p2, \init
+        chi_acc r11, r6, r7, r3, (\rot3-\rot0)&31, (\rot4-\rot0)&31, sp, \dst+24, \p3, \init
+        chi_acc r12, r7, r3, r4, (\rot4-\rot1)&31, (\rot0-\rot1)&31, sp, \dst+32, \p4, \init
+.endm
+
+// half row for round B: words with pending rotations in, true words out.
+//   \k0-\k4         theta shift of each word (from lazy_rot.py)
+//   \rot0-\rot4     rotation of each word (rho, plus the frame of the mixing term)
+// the outputs are true values, so they go into the accumulators unshifted.
+.macro half_row_b src, dstreg, dst, l0, l1, l2, l3, l4, d0, d1, d2, d3, d4, k0, k1, k2, k3, k4, rot0, rot1, rot2, rot3, rot4, init, iota
+        load_theta \src, \l0, \l1, \l2, \l3, \l4, \d0, \d1, \d2, \d3, \d4, \k0, \k1, \k2, \k3, \k4
     .if \iota
         ldr lr, [r1], #4        // next round constant word
     .endif
-        // theta. the word owes a rotation and the mixing term is kept in a frame:
-        // a = D xor (L ror k) is the true value in the frame of D, so rho then rotates by rot+frame
-        eor_sh r3, r8, r3, \k0
-        eor_sh r4, r9, r4, \k1
-        eor_sh r5, r10, r5, \k2
-        eor_sh r6, r11, r6, \k3
-        eor_sh r7, r12, r7, \k4
         // rho
         rotr r3, \rot0
         rotr r4, \rot1
@@ -242,116 +261,72 @@ round_constants:
         rotr r6, \rot3
         rotr r7, \rot4
         // chi (and iota on the first word of row 0)
-        chi_out r8,  r3, r4, r5, \dstreg, \dst+0, \iota
-        chi_out r9,  r4, r5, r6, \dstreg, \dst+8
-        chi_out r10, r5, r6, r7, \dstreg, \dst+16
-        chi_out r11, r6, r7, r3, \dstreg, \dst+24
-        chi_out r12, r7, r3, r4, \dstreg, \dst+32
+        chi_acc r8,  r3, r4, r5, 0, 0, \dstreg, \dst+0,  0, \init, \iota
+        chi_acc r9,  r4, r5, r6, 0, 0, \dstreg, \dst+8,  0, \init
+        chi_acc r10, r5, r6, r7, 0, 0, \dstreg, \dst+16, 0, \init
+        chi_acc r11, r6, r7, r3, 0, 0, \dstreg, \dst+24, 0, \init
+        chi_acc r12, r7, r3, r4, 0, 0, \dstreg, \dst+32, 0, \init
 .endm
 
-// half row for round A: like half_row_b, but with no rho rotations at all.
-// chi output j is  a_j' xor (a_j+2' and not a_j+1'), where a' = a rotated by its rho amount r.
-// all three are computed in the frame of a_j+2 (rotated right by r_j+2 still to do):
-//   bic t, a_j+2, a_j+1, ror #(r_j+1 - r_j+2)
-//   eor t, t, a_j, ror #(r_j - r_j+2)
-// so output j is stored owing a right rotation of r_j+2, which round B folds into its shifts.
-// the round constant for lane 0,0 is stored pre-rotated to match (see rc_a).
-.macro chi_a out, a, b, c, ra, rb, rc, dst, iota=0
-        bic_sh \out, \c, \b, (\rb-\rc)&31
-        eor_sh \out, \out, \a, (\ra-\rc)&31
-    .if \iota
-        eor \out, \out, lr
-    .endif
-        str \out, [sp, #\dst]
-.endm
+// ---- rounds
+// a round: mixing terms from the parities the previous round left (even ones at sp+240,
+// odd ones in r8-r12), then 5 even half rows, save their parities, 5 odd half rows.
+// round A goes from the caller's state (r0) to the stack buffer (sp), round B goes back.
+// ---- generated by lazy_rot.py: begin
+// do not edit by hand: change the half_row_a parameters and rerun lazy_rot.py --write
 
-.macro half_row_a src, dst, l0, l1, l2, l3, l4, d0, d1, d2, d3, d4, rot0, rot1, rot2, rot3, rot4, iota=0
-        ldr r3, [\src, #\l0]
-        ldr r4, [\src, #\l1]
-        ldr r5, [\src, #\l2]
-        ldr r6, [\src, #\l3]
-        ldr r7, [\src, #\l4]
-        ldr r8, [sp, #\d0]
-        ldr r9, [sp, #\d1]
-        ldr r10, [sp, #\d2]
-        ldr r11, [sp, #\d3]
-        ldr r12, [sp, #\d4]
-    .if \iota
-        ldr lr, [r1], #4        // next round constant word (pre-rotated)
-    .endif
-        // theta
-        eor r3, r3, r8
-        eor r4, r4, r9
-        eor r5, r5, r10
-        eor r6, r6, r11
-        eor r7, r7, r12
-        // chi with the rho rotations folded in
-        chi_a r8,  r3, r4, r5, \rot0, \rot1, \rot2, \dst+0, \iota
-        chi_a r9,  r4, r5, r6, \rot1, \rot2, \rot3, \dst+8
-        chi_a r10, r5, r6, r7, \rot2, \rot3, \rot4, \dst+16
-        chi_a r11, r6, r7, r3, \rot3, \rot4, \rot0, \dst+24
-        chi_a r12, r7, r3, r4, \rot4, \rot0, \rot1, \dst+32
-.endm
-
-// one full round: read the state at \src, write the new state at \dst.
-// \src and \dst are r0 (the caller's state) and sp (the stack buffer), in either order.
+// round A: true state in, words with pending rotations out
 .macro round_a src, dst
-        // column parities: even parities in r3-r7, odd parities in r8-r12
-        parity_row0 \src
-        parity_row \src, 40, 1
-        parity_row \src, 80
-        parity_row \src, 120
-        parity_row \src, 160
-        eor r12, r12, lr
-
-        // mixing terms of the 5 columns (x, even parity of x-1, odd parity of x+1, odd parity of x-1, even parity of x+1)
-        theta_col 0, r7, r9,  r12, r4
-        theta_col 1, r3, r10, r8,  r5
-        theta_col 2, r4, r11, r9,  r6
+        // mixing terms: even parities from the stack, odd parities still in r8-r12
+        ldr r3, [sp, #240]
+        ldr r4, [sp, #244]
+        ldr r5, [sp, #248]
+        ldr r6, [sp, #252]
+        ldr r7, [sp, #256]
+        theta_col 0, r7, r9 , r12, r4
+        theta_col 1, r3, r10, r8 , r5
+        theta_col 2, r4, r11, r9 , r6
         theta_col 3, r5, r12, r10, r7
-        theta_col 4, r6, r8,  r11, r3
+        theta_col 4, r6, r8 , r11, r3
 
-        // now build the new state one half-row at a time, into the destination.
-        // pi moves lane (x,y) to lane (y, 2x+3y), so new row Y comes from lanes (x+3Y, x), x = 0..4.
-        // a lane rotated by an odd amount swaps its even and odd words, which is why some
-        // "even" half-rows load odd words.
-        // half_row_a src, dst offset, 5 source offsets, 5 mixing-term offsets, 5 word rotations [, iota]
+        // half_row_a src, dst offset, 5 source offsets, 5 mixing-term offsets,
+        //            5 rho amounts, 5 parity shifts, init, iota
         // row 0, even words, from lanes 0,0(even) 1,1(even) 2,2(odd) 3,3(odd) 4,4(even); rho by 0, 44, 43, 21, 14
-        half_row_a \src, 0, 0, 48, 100, 148, 192, 200, 204, 228, 232, 216, 0, 10, 10, 21, 25, 1
-        // row 0, odd words, from lanes 0,0(odd) 1,1(odd) 2,2(even) 3,3(even) 4,4(odd); rho by 0, 44, 43, 21, 14
-        half_row_a \src, 4, 4, 52, 96, 144, 196, 220, 224, 208, 212, 236, 0, 10, 11, 22, 25, 1
+        half_row_a \src, 0, 0, 48, 100, 148, 192, 200, 204, 228, 232, 216, 0, 10, 10, 21, 25, 0, 0, 0, 0, 0, 1, 1
         // row 1, even words, from lanes 3,0(even) 4,1(even) 0,2(odd) 1,3(odd) 2,4(odd); rho by 28, 20, 3, 45, 61
-        half_row_a \src, 40, 24, 72, 84, 132, 180, 212, 216, 220, 224, 228, 18, 22, 30, 9, 1
-        // row 1, odd words, from lanes 3,0(odd) 4,1(odd) 0,2(even) 1,3(even) 2,4(even); rho by 28, 20, 3, 45, 61
-        half_row_a \src, 44, 28, 76, 80, 128, 176, 232, 236, 200, 204, 208, 18, 22, 31, 10, 2
+        half_row_a \src, 40, 24, 72, 84, 132, 180, 212, 216, 220, 224, 228, 18, 22, 30, 9, 1, 20, 20, 8, 18, 12, 0, 0
         // row 2, even words, from lanes 1,0(odd) 2,1(even) 3,2(odd) 4,3(even) 0,4(even); rho by 1, 6, 25, 8, 18
-        half_row_a \src, 80, 12, 56, 108, 152, 160, 224, 208, 232, 216, 200, 31, 29, 19, 28, 23
-        // row 2, odd words, from lanes 1,0(even) 2,1(odd) 3,2(even) 4,3(odd) 0,4(odd); rho by 1, 6, 25, 8, 18
-        half_row_a \src, 84, 8, 60, 104, 156, 164, 204, 228, 212, 236, 220, 0, 29, 20, 28, 23
+        half_row_a \src, 80, 12, 56, 108, 152, 160, 224, 208, 232, 216, 200, 31, 29, 19, 28, 23, 9, 7, 30, 31, 19, 0, 0
         // row 3, even words, from lanes 4,0(odd) 0,1(even) 1,2(even) 2,3(odd) 3,4(even); rho by 27, 36, 10, 15, 56
-        half_row_a \src, 120, 36, 40, 88, 140, 184, 236, 200, 204, 228, 212, 18, 14, 27, 24, 4
-        // row 3, odd words, from lanes 4,0(even) 0,1(odd) 1,2(odd) 2,3(even) 3,4(odd); rho by 27, 36, 10, 15, 56
-        half_row_a \src, 124, 32, 44, 92, 136, 188, 216, 220, 224, 208, 232, 19, 14, 27, 25, 4
+        half_row_a \src, 120, 36, 40, 88, 140, 184, 236, 200, 204, 228, 212, 18, 14, 27, 24, 4, 17, 3, 11, 18, 4, 0, 0
         // row 4, even words, from lanes 2,0(even) 3,1(odd) 4,2(odd) 0,3(odd) 1,4(even); rho by 62, 55, 39, 41, 2
-        half_row_a \src, 160, 16, 68, 116, 124, 168, 208, 232, 236, 220, 204, 1, 4, 12, 11, 31
+        half_row_a \src, 160, 16, 68, 116, 124, 168, 208, 232, 236, 220, 204, 1, 4, 12, 11, 31, 2, 22, 6, 1, 26, 0, 0
+        // even parities of the new state to the stack, r8-r12 are reused for the odd ones
+        str r8, [sp, #240]
+        str r9, [sp, #244]
+        str r10, [sp, #248]
+        str r11, [sp, #252]
+        str r12, [sp, #256]
+        // row 0, odd words, from lanes 0,0(odd) 1,1(odd) 2,2(even) 3,3(even) 4,4(odd); rho by 0, 44, 43, 21, 14
+        half_row_a \src, 4, 4, 52, 96, 144, 196, 220, 224, 208, 212, 236, 0, 10, 11, 22, 25, 0, 0, 0, 0, 0, 1, 1
+        // row 1, odd words, from lanes 3,0(odd) 4,1(odd) 0,2(even) 1,3(even) 2,4(even); rho by 28, 20, 3, 45, 61
+        half_row_a \src, 44, 28, 76, 80, 128, 176, 232, 236, 200, 204, 208, 18, 22, 31, 10, 2, 20, 20, 9, 18, 12, 0, 0
+        // row 2, odd words, from lanes 1,0(even) 2,1(odd) 3,2(even) 4,3(odd) 0,4(odd); rho by 1, 6, 25, 8, 18
+        half_row_a \src, 84, 8, 60, 104, 156, 164, 204, 228, 212, 236, 220, 0, 29, 20, 28, 23, 9, 6, 30, 0, 19, 0, 0
+        // row 3, odd words, from lanes 4,0(even) 0,1(odd) 1,2(odd) 2,3(even) 3,4(odd); rho by 27, 36, 10, 15, 56
+        half_row_a \src, 124, 32, 44, 92, 136, 188, 216, 220, 224, 208, 232, 19, 14, 27, 25, 4, 16, 3, 11, 19, 4, 0, 0
         // row 4, odd words, from lanes 2,0(odd) 3,1(even) 4,2(even) 0,3(even) 1,4(odd); rho by 62, 55, 39, 41, 2
-        half_row_a \src, 164, 20, 64, 112, 120, 172, 228, 212, 216, 200, 224, 1, 5, 13, 12, 31
+        half_row_a \src, 164, 20, 64, 112, 120, 172, 228, 212, 216, 200, 224, 1, 5, 13, 12, 31, 2, 22, 6, 1, 27, 0, 0
 .endm
 
-// round B: reads the words round A stored with pending rotations, writes the true state.
-// generated by lazy_rot.py, which also checks the shift amounts against a reference keccak-f.
-// same work as round A plus its rho rotations: the pending rotations ride along in shifts
-// that are free on the M4 (second operand of eor), so round B costs what a plain round did.
+// round B: words with pending rotations in, true state out
 .macro round_b src, dst
-        // column parities, each word xored in the frame of its row-0 word
-        parity_row0 \src
-        parity_row_b \src, 40, 0, 20, 20, 8, 18, 12, 20, 20, 9, 18, 12, 1
-        parity_row_b \src, 80, 12, 9, 7, 30, 31, 19, 9, 6, 30, 0, 19
-        parity_row_b \src, 120, 19, 17, 3, 11, 18, 4, 16, 3, 11, 19, 4
-        parity_row_b \src, 160, 4, 2, 22, 6, 1, 26, 2, 22, 6, 1, 27
-        eor_sh r12, r12, lr, 27
-
-        // mixing terms, with the frame differences in the shifts
+        // mixing terms: even parities from the stack, odd parities still in r8-r12
+        ldr r3, [sp, #240]
+        ldr r4, [sp, #244]
+        ldr r5, [sp, #248]
+        ldr r6, [sp, #252]
+        ldr r7, [sp, #256]
         theta_col 0, r7, r9 , r12, r4, 11, 11
         theta_col 1, r3, r10, r8 , r5, 14, 14
         theta_col 2, r4, r11, r9 , r6, 10, 10
@@ -359,18 +334,25 @@ round_constants:
         theta_col 4, r6, r8 , r11, r3, 10, 10
 
         // half_row_b src, dst, dst offset, 5 source offsets, 5 mixing-term offsets,
-        //            5 theta shifts, 5 word rotations [, iota]
-        half_row_b \src, \dst, 0, 0, 48, 100, 148, 192, 200, 204, 228, 232, 216, 0, 31, 1, 26, 4, 10, 20, 0, 14, 25, 1
-        half_row_b \src, \dst, 4, 4, 52, 96, 144, 196, 220, 224, 208, 212, 236, 1, 31, 2, 25, 5, 10, 21, 0, 15, 25, 1
-        half_row_b \src, \dst, 40, 24, 72, 84, 132, 180, 212, 216, 220, 224, 228, 7, 22, 10, 14, 9, 11, 22, 8, 20, 23
-        half_row_b \src, \dst, 44, 28, 76, 80, 128, 176, 232, 236, 200, 204, 208, 7, 22, 9, 14, 10, 11, 22, 9, 20, 23
-        half_row_b \src, \dst, 80, 12, 56, 108, 152, 160, 224, 208, 232, 216, 200, 11, 12, 7, 14, 2, 10, 18, 12, 28, 1
-        half_row_b \src, \dst, 84, 8, 60, 104, 156, 164, 204, 228, 212, 236, 220, 11, 12, 6, 14, 3, 10, 19, 13, 28, 1
-        half_row_b \src, \dst, 120, 36, 40, 88, 140, 184, 236, 200, 204, 228, 212, 10, 20, 18, 14, 8, 18, 24, 5, 14, 29
-        half_row_b \src, \dst, 124, 32, 44, 92, 136, 188, 216, 220, 224, 208, 232, 10, 21, 17, 15, 8, 19, 24, 6, 14, 29
-        half_row_b \src, \dst, 160, 16, 68, 116, 124, 168, 208, 232, 236, 220, 204, 4, 25, 29, 17, 1, 22, 29, 12, 21, 9
-        half_row_b \src, \dst, 164, 20, 64, 112, 120, 172, 228, 212, 216, 200, 224, 3, 25, 29, 17, 1, 23, 30, 13, 22, 10
+        //            5 theta shifts, 5 word rotations, init, iota
+        half_row_b \src, \dst, 0, 0, 48, 100, 148, 192, 200, 204, 228, 232, 216, 0, 31, 1, 26, 4, 10, 20, 0, 14, 25, 1, 1
+        half_row_b \src, \dst, 40, 24, 72, 84, 132, 180, 212, 216, 220, 224, 228, 7, 22, 10, 14, 9, 11, 22, 8, 20, 23, 0, 0
+        half_row_b \src, \dst, 80, 12, 56, 108, 152, 160, 224, 208, 232, 216, 200, 11, 12, 7, 14, 2, 10, 18, 12, 28, 1, 0, 0
+        half_row_b \src, \dst, 120, 36, 40, 88, 140, 184, 236, 200, 204, 228, 212, 10, 20, 18, 14, 8, 18, 24, 5, 14, 29, 0, 0
+        half_row_b \src, \dst, 160, 16, 68, 116, 124, 168, 208, 232, 236, 220, 204, 4, 25, 29, 17, 1, 22, 29, 12, 21, 9, 0, 0
+        // even parities of the new state to the stack, r8-r12 are reused for the odd ones
+        str r8, [sp, #240]
+        str r9, [sp, #244]
+        str r10, [sp, #248]
+        str r11, [sp, #252]
+        str r12, [sp, #256]
+        half_row_b \src, \dst, 4, 4, 52, 96, 144, 196, 220, 224, 208, 212, 236, 1, 31, 2, 25, 5, 10, 21, 0, 15, 25, 1, 1
+        half_row_b \src, \dst, 44, 28, 76, 80, 128, 176, 232, 236, 200, 204, 208, 7, 22, 9, 14, 10, 11, 22, 9, 20, 23, 0, 0
+        half_row_b \src, \dst, 84, 8, 60, 104, 156, 164, 204, 228, 212, 236, 220, 11, 12, 6, 14, 3, 10, 19, 13, 28, 1, 0, 0
+        half_row_b \src, \dst, 124, 32, 44, 92, 136, 188, 216, 220, 224, 208, 232, 10, 21, 17, 15, 8, 19, 24, 6, 14, 29, 0, 0
+        half_row_b \src, \dst, 164, 20, 64, 112, 120, 172, 228, 212, 216, 200, 224, 3, 25, 29, 17, 1, 23, 30, 13, 22, 10, 0, 0
 .endm
+// ---- generated by lazy_rot.py: end
 
 .global keccakf1600
 .align 2
@@ -380,15 +362,31 @@ round_constants:
 keccakf1600:
 
     push {r4-r11, lr} // preserve callee saved registers
-    sub sp, sp, #244 // second state buffer at sp+0, mixing terms at sp+200, end pointer at sp+240
+    sub sp, sp, #268 // second state buffer at sp+0, mixing terms at sp+200,
+                     // even parities at sp+240, end pointer at sp+260
     adr r1, round_constants
     add r2, r1, #192 // 24 rounds * 2 words * 4 bytes
-    str r2, [sp, #240]
+    str r2, [sp, #260]
 
 // r0 - the caller's state
 // sp - the stack buffer (second state)
 // r1 - round constants pointer, stays in r1 for the whole function
 // r2-r12, lr - working regs
+
+    // column parities of the input state, once. after that every round computes the
+    // parities for the next one while it stores its chi outputs.
+    // even parities in r3-r7, odd parities in r8-r12
+    parity_row0 r0
+    parity_row r0, 40, 1
+    parity_row r0, 80
+    parity_row r0, 120
+    parity_row r0, 160
+    eor r12, r12, lr
+    str r3, [sp, #240]
+    str r4, [sp, #244]
+    str r5, [sp, #248]
+    str r6, [sp, #252]
+    str r7, [sp, #256]
 
 // two rounds per iteration: round A goes from the caller's state to the buffer,
 // round B goes back. so the buffers never swap and the final state ends up in place.
@@ -398,12 +396,12 @@ round_start:
         round_a r0, sp
         round_b sp, r0
 
-        ldr lr, [sp, #240]
-        cmp r1, lr // did we use all the round constants?
+        ldr r2, [sp, #260]
+        cmp r1, r2 // did we use all the round constants?
         bne round_start
 round_end:
 
-    add sp, sp, #244 // remove the second state buffer
+    add sp, sp, #268 // remove the second state buffer
     pop {r4-r11, pc}  // recover callee saved registers and return to the C caller
 
 .size keccakf1600, .-keccakf1600
